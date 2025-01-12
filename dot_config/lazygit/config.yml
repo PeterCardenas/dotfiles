@@ -6,7 +6,9 @@ gui:
   animateExplosion: true
   authorColors:
     "Peter Cardenas": "yellow"
+    "PeterCardenas": "yellow"
     "PeterPCardenas": "yellow"
+    "alt-user": "yellow"
     "*": "white"
   nerdFontsVersion: '3'
   branchColors:
