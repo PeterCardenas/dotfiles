@@ -135,8 +135,88 @@ function M.markdown_link_target()
   return nil
 end
 
+-- Inline markdown spans whose delimiters hug their content, e.g. `**https://x**`.
+local MARKDOWN_SPAN_DELIMITERS = {
+  emphasis = 'emphasis_delimiter',
+  strong_emphasis = 'emphasis_delimiter',
+  strikethrough = 'emphasis_delimiter',
+  code_span = 'code_span_delimiter',
+}
+
+---Returns the 0-based [start, end) columns of `span`'s content on `row`, excluding its delimiters.
+---@param span TSNode
+---@param delimiter_type string
+---@param row integer 0-based
+---@param line_length integer
+---@return integer, integer
+local function span_content_columns(span, delimiter_type, row, line_length)
+  local content_start, content_end = 0, line_length
+  local children = {}
+  for child in span:iter_children() do
+    children[#children + 1] = child
+  end
+  for _, child in ipairs(children) do
+    if child:type() ~= delimiter_type then
+      break
+    end
+    local _, _, end_row, end_col = child:range()
+    if end_row == row then
+      content_start = end_col
+    end
+  end
+  for index = #children, 1, -1 do
+    local child = children[index]
+    if child:type() ~= delimiter_type then
+      break
+    end
+    local start_row, start_col = child:range()
+    if start_row == row then
+      content_end = start_col
+    end
+  end
+  return content_start, content_end
+end
+
+---Returns the WORD under the cursor clipped to its innermost markdown span, so
+---delimiters like `**` or backticks don't leak into bare URLs (which markdown_inline doesn't parse).
+---@return string?
+function M.markdown_cword()
+  local bufnr = vim.api.nvim_get_current_buf()
+  local parser = vim.treesitter.get_parser(bufnr, nil, { error = false })
+  if not parser then
+    return nil
+  end
+  parser:parse(true)
+
+  local node = vim.treesitter.get_node({ bufnr = bufnr, ignore_injections = false })
+  while node and not MARKDOWN_SPAN_DELIMITERS[node:type()] do
+    node = node:parent()
+  end
+  if not node then
+    return nil
+  end
+
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  row = row - 1
+  local line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, true)[1]
+  local content_start, content_end = span_content_columns(node, MARKDOWN_SPAN_DELIMITERS[node:type()], row, #line)
+  -- On a delimiter itself there is no content WORD to clip.
+  if col < content_start or col >= content_end then
+    return nil
+  end
+  local content = line:sub(content_start + 1, content_end)
+  local cursor = col - content_start + 1
+  local word_start = (content:sub(1, cursor):match('.*()%s') or 0) + 1
+  local word_end = (content:find('%s', cursor) or #content + 1) - 1
+  if word_start > word_end then
+    return nil
+  end
+  return content:sub(word_start, word_end)
+end
+
 function M.gx()
-  local target = M.markdown_link_target() or M.resolve_gx_target(vim.fn.expand('<cWORD>'), vim.fn.expand('<cfile>'))
+  local cword = M.markdown_cword() or vim.fn.expand('<cWORD>')
+  local target = M.markdown_link_target() or M.resolve_gx_target(cword, vim.fn.expand('<cfile>'))
   local _, err = vim.ui.open(target)
   if err then
     vim.notify(err, vim.log.levels.ERROR)
