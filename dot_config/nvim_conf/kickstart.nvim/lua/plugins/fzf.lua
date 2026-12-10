@@ -130,6 +130,18 @@ return {
           },
         },
       })
+      -- fzf-lua's own VimResized autocmd is buffer-local to the fzf terminal, so it skips resizes while another
+      -- buffer (e.g. the focused preview) is current. Redraw for those cases; fzf-lua handles the focused case itself.
+      vim.api.nvim_create_autocmd('VimResized', {
+        group = vim.api.nvim_create_augroup('FzfLuaGlobalResize', { clear = true }),
+        callback = function()
+          local fzf_win = require('fzf-lua.utils').fzf_winobj()
+          if not fzf_win or not fzf_win:validate() or vim.api.nvim_get_current_buf() == fzf_win.fzf_bufnr then
+            return
+          end
+          fzf_win:redraw()
+        end,
+      })
     end,
   },
 }
