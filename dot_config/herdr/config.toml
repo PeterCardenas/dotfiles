@@ -146,6 +146,10 @@ copy_on_select = true
 tab_bar_right = [{ type = "command", command = "~/.config/tmux/scripts/status_metrics.sh --format herdr --short", interval_seconds = 10, timeout_seconds = 25 }]
 tab_bar_right_separator = " | "
 sidebar_width = 36
+# The scrollbar gutter is reclaimed on the alternate screen, so every fullscreen
+# app (nvim, lazygit) gets resized by one column right after it starts.
+# https://github.com/herdrdev/herdr/issues/5286
+pane_scrollbars = false
 
 # Herdr also uses overlay0 for tree connectors, so brighten only agent metadata.
 [ui.sidebar.agents]
