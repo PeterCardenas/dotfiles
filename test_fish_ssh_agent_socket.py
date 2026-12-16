@@ -9,6 +9,45 @@ from pathlib import Path
 
 
 CONFIG = Path(__file__).parent / "dot_config/fish/interactive_config.fish"
+BASE_CONFIG = Path(__file__).parent / "dot_config/fish/config.fish"
+
+
+class NonInteractiveHerdrShellTest(unittest.TestCase):
+    def run_base_config(self, home, herdr_env):
+        config = BASE_CONFIG.read_text()
+        # Only the TMUX guard and agent adoption precede the interactive split.
+        prelude = config.split("if status is-interactive", 1)[0]
+        env = {**os.environ, "HOME": home, "SSH_AUTH_SOCK": "/nonexistent/herdr.sock.agent"}
+        env.pop("TMUX", None)
+        env.pop("HERDR_ENV", None)
+        if herdr_env:
+            env["HERDR_ENV"] = "1"
+        return subprocess.run(
+            ["fish", "--no-config", "-c", prelude + "\nprintf %s $SSH_AUTH_SOCK"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def test_herdr_popup_shell_uses_stable_agent_socket(self):
+        with tempfile.TemporaryDirectory() as home:
+            ssh_dir = Path(home) / ".ssh"
+            ssh_dir.mkdir()
+            hostname = subprocess.check_output(["hostname"], text=True).strip()
+            stable = ssh_dir / f"ssh-agent.{hostname}.sock"
+            with socket.socket(socket.AF_UNIX) as agent:
+                agent.bind(str(stable))
+                self.assertEqual(self.run_base_config(home, herdr_env=True), str(stable))
+                self.assertEqual(
+                    self.run_base_config(home, herdr_env=False), "/nonexistent/herdr.sock.agent"
+                )
+
+    def test_herdr_popup_shell_keeps_socket_without_stable_agent(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.assertEqual(
+                self.run_base_config(home, herdr_env=True), "/nonexistent/herdr.sock.agent"
+            )
 
 
 class FishSshAgentSocketTest(unittest.TestCase):

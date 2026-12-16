@@ -10,6 +10,14 @@ if set -q TMUX
     end
 end
 
+# Herdr injects its own SSH_AUTH_SOCK into every pane and popup, but that
+# socket is dead unless a client forwards an agent. Interactive shells switch to
+# the stable socket in interactive_config.fish; non-interactive Herdr commands
+# (plugin popups such as worktree creation) need the same agent for git/ssh.
+if set -q HERDR_ENV; and test -S $HOME/.ssh/ssh-agent.$hostname.sock
+    set -gx SSH_AUTH_SOCK $HOME/.ssh/ssh-agent.$hostname.sock
+end
+
 if status is-interactive
     source $HOME/.config/fish/interactive_config.fish
 end
