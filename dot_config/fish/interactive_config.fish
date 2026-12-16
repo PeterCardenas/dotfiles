@@ -36,6 +36,9 @@ end
 
 source $HOME/.config/fish/completion_utils.fish
 
+# A pane keeps its tty for life; pinentry needs it to prompt for GPG passphrases.
+set -gx GPG_TTY (tty)
+
 # Keep one stable agent socket path across tmux and Herdr sessions. Outside
 # Herdr, retarget it to the current forwarded agent before attaching.
 set -l stable_ssh_auth_sock $HOME/.ssh/ssh-agent.$hostname.sock
@@ -69,8 +72,6 @@ function refresh_multiplexer_vars --on-event fish_preexec
         set -e SSH_TTY
         set -e SSH_AUTH_SOCK
         tmux showenv | string replace -rf '^((?:WAYLAND_DISPLAY|SSH_CONNECTION|SSH_TTY|SSH_AUTH_SOCK).*?)=(.*?)$' 'set -gx $1 "$2"' | source
-        # Update the GPG_TTY variable.
-        set -gx GPG_TTY (tty)
     else if set -q HERDR_ENV
         sync_herdr_ssh_connection
     end
