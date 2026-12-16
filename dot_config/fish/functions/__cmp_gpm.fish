@@ -14,6 +14,8 @@ function __cmp_gpm
         set default_branch master
         set default_remote "$master_remote"
     end
-    set -l cmd "git fetch $default_remote $default_branch:$default_branch && git rebase $default_branch"
+    # Rebase onto the remote-tracking ref: fetching into the local default branch
+    # fails when another worktree has it checked out.
+    set -l cmd "git fetch $default_remote $default_branch && git rebase $default_remote/$default_branch"
     echo $cmd
 end
