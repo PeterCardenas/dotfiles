@@ -85,7 +85,10 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
 
     if test (count $pull_request) -eq 2
         # Fetch the PR ref from its URL's repository, including fork PRs, without switching an existing checkout.
-        git -C "$checkout" fetch "https://github.com/$pull_request[1].git" "refs/pull/$pull_request[2]/head"; or return 1
+        # Tools like the skills-marketplace bootstrap rerun `gh auth setup-git`, resetting the global helper to raw gh
+        # (wrong account for private repos), so pin the account-selecting gh override for this fetch.
+        git -C "$checkout" -c credential.https://github.com.helper= -c "credential.https://github.com.helper=!fish -c 'gh auth git-credential \$argv'" \
+            fetch "https://github.com/$pull_request[1].git" "refs/pull/$pull_request[2]/head"; or return 1
         set base (git -C "$checkout" rev-parse --verify FETCH_HEAD); or return 1
     else
         set base (git -C "$checkout" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
