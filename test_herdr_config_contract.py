@@ -155,6 +155,13 @@ class HerdrConfigContractTest(unittest.TestCase):
         self.assertIn('mv -f "$pending_ssh_auth_sock" "$stable_ssh_auth_sock"', text)
         self.assertIn('set -gx SSH_AUTH_SOCK $stable_ssh_auth_sock', text)
 
+    def test_every_interactive_shell_exports_its_gpg_tty(self):
+        text = FISH_INTERACTIVE_CONFIG.read_text()
+        hook = text.index("function refresh_multiplexer_vars")
+        # Herdr and plain panes never run the tmux hook, so pinentry needs this at startup.
+        self.assertIn("set -gx GPG_TTY (tty)", text[:hook])
+        self.assertNotIn("GPG_TTY", text[hook:])
+
     def test_onboarding_is_disabled_at_top_level(self):
         parsed = tomllib.loads(SOURCE.read_text())
         self.assertIs(parsed["onboarding"], False)
