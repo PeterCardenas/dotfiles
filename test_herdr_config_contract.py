@@ -1543,6 +1543,11 @@ class HerdrConfigContractTest(unittest.TestCase):
                 ])
                 self.assertEqual((root / "calls.gh").read_text().strip(),
                                  "pr view https://github.com/owner/repo/pull/42 --json headRefName --jq .headRefName")
+                # gh auth setup-git (rerun by other tools) resets the global helper to raw gh, so the fetch pins the account-selecting override.
+                self.assertIn(
+                    f"-C {checkout} -c credential.https://github.com.helper= -c credential.https://github.com.helper=!fish -c 'gh auth git-credential $argv' "
+                    "fetch https://github.com/owner/repo.git refs/pull/42/head",
+                    (root / "calls.git").read_text().splitlines())
 
     def test_worktree_popup_stops_if_pull_request_fetch_fails(self):
         with tempfile.TemporaryDirectory() as directory:

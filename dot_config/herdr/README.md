@@ -75,8 +75,10 @@ out at the fetched commit, without switching any existing checkout. The director
 name uses the same slash-to-hyphen slug as named branches. The PR lookup runs
 through the Fish `gh` override in the selected group's checkout, so its `origin`
 SSH alias selects the work/personal account. The caller's directory and directory
-stack are restored even when authentication fails. GitHub/Gist HTTPS credential
-helpers also use the override, so fetching a private PR uses that same account.
+stack are restored even when authentication fails. The PR fetch pins the
+GitHub HTTPS credential helper to the override per command (tools such as the
+skills-marketplace bootstrap rerun `gh auth setup-git`, which resets the global
+helper), so fetching a private PR uses that same account.
 PR URLs with tab paths, query strings, or fragments are accepted; other URLs are
 rejected. PR checkout does not require `origin/HEAD`. Leaving the branch name
 empty asks for confirmation, then opens a detached worktree at the latest
