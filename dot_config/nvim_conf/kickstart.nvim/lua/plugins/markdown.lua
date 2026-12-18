@@ -1,7 +1,10 @@
 ---@type LazyPluginSpec[]
 return {
   {
-    'MeanderingProgrammer/render-markdown.nvim',
+    'PeterCardenas/render-markdown.nvim',
+    branch = 'table-html-line-breaks',
+    upstream = 'MeanderingProgrammer/render-markdown.nvim',
+    upstream_branch = 'main',
     -- agentic.nvim registers the markdown parser for AgenticChat, so rendering its chat only needs the filetype here.
     ft = { 'markdown', 'AgenticChat' },
     dependencies = { 'nvim-treesitter/nvim-treesitter' },
