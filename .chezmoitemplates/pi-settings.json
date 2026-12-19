@@ -6,8 +6,8 @@
   ],
   "extensions": ["~/.pi/agent/extensions/claude-compat.ts"],
   "subagents": {
-    "defaultModel": "claude-opus-5.5",
+    "defaultModel": "inherit",
     "agentScanDirs": ["~/.claude/agents"],
-    "agentOverrides": {"reviewer": {"model": "claude-opus-5.5", "thinking": "medium"}}
+    "agentOverrides": {"reviewer": {"model": "inherit", "thinking": "medium"}}
   }
 }
