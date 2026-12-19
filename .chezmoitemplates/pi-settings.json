@@ -6,9 +6,8 @@
   ],
   "extensions": ["~/.pi/agent/extensions/claude-compat.ts"],
   "subagents": {
-    "defaultModel": "gpt-6-luna",
-    "defaultThinking": "xhigh",
+    "defaultModel": "claude-opus-5.5",
     "agentScanDirs": ["~/.claude/agents"],
-    "agentOverrides": {"reviewer": {"model": "gpt-6-sol", "thinking": "medium"}}
+    "agentOverrides": {"reviewer": {"model": "claude-opus-5.5", "thinking": "medium"}}
   }
 }
