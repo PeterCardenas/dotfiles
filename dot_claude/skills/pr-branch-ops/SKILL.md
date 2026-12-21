@@ -1,129 +1,52 @@
 ---
 name: pr-branch-ops
-description: "MUST use for repository-specific questions about whether multiple GitHub PRs need to be stacked, and whenever a task involves a PR stack or a PR that may have dependents—including CI or generated-artifact repair, rebasing, amending, force-pushing, splitting, retargeting, deleting, merging, or CODEOWNERS recovery. It maps dependents first, keeps fixes and validation in their earliest owning layer, uses lease-protected pushes, and verifies each PR independently. Do not use for local-only Git work, conceptual questions about stacks, or confirmed standalone PR work."
+description: "MUST use for repository-specific questions about whether multiple GitHub PRs need to be stacked, and whenever a task involves a PR stack or a PR that may have dependents—including CI or generated-artifact repair, rebasing, amending, force-pushing, splitting, retargeting, deleting, merging, or CODEOWNERS recovery. Runs one script on top of `gh stack` that detects the stack and gh account, restacks across worktrees, guards pushes, and verifies each PR. Do not use for local-only Git work, conceptual questions about stacks, or confirmed standalone PR work."
 ---
 
 # PR Branch Operations
 
-Use this for history or topology changes to branches backing GitHub pull requests. Start with one common workflow, then choose standalone or stacked handling after checking whether another open PR uses the branch as its base.
+All mechanics go through one script; do not hand-roll `git rebase --update-refs`, per-branch `git push`, or `gh pr list --base` loops.
 
-## Common Safety Workflow
+```bash
+S=~/.claude/skills/pr-branch-ops/scripts/pr_stack.py
+$S detect [branch]                 # JSON: repo, gh account, stacksApi, mode, layers + owning worktrees
+$S adopt [branch]                  # track an existing PR chain with gh stack and link it on GitHub
+$S restack [--no-trunk]            # cascade rebase across worktrees; --continue / --abort after conflicts
+$S amend <layer-branch>            # fold STAGED changes into that layer, then restack above it
+$S push [--drop-foreign]           # guarded push + PR/stack sync, then verify
+$S verify                          # PR bases, heads == local, single linked stack
+$S land <pr> --method squash       # merge layers up to <pr> (explicit request only), then sync the rest
+```
 
-Before changing a PR branch:
+The script picks the gh account from the remote (same mapping as the gh hook) and decides itself whether stacked PRs are available, so never conclude "stacks are disabled" from a bare `gh api` 404: that is usually the wrong account.
 
-1. Inspect the worktree and branch relationship:
-   ```bash
-   git status --short --branch
-   git remote -v
-   git fetch origin
-   gh pr view --json number,url,state,baseRefName,headRefName,mergeStateStatus,reviewDecision,reviewRequests
-   ```
-2. Stop rather than sweep unrelated staged, unstaged, or untracked work into the operation. Preserve active worktrees and commits that belong to another task.
-3. Read the PR description, comments, reviews, and unresolved threads when they affect the requested operation.
-4. Identify open dependents before rewriting, retargeting, merging, or deleting the branch:
-   ```bash
-   gh pr list --state open --base '<head-branch>' --json number,title,headRefName,baseRefName,url
-   ```
-5. Compare the intended and actual history before changing it:
-   ```bash
-   git log --oneline --decorate --graph origin/base..HEAD
-   git diff --name-status origin/base...HEAD
-   ```
+| Exit | Meaning | Next action |
+|---|---|---|
+| 0 | ok | Continue |
+| 2 | usage / not tracked / detached | `detect`, then `adopt` or pass the branch |
+| 3 | rebase conflict | Resolve in the reported worktree by intent of both sides, `git add`, `restack --continue` (ask if intents conflict) |
+| 4 | gh/API error | Fix auth/args; do not fall back to manual git |
+| 5 | guard refused | Read the message; dirty/busy worktree → stop and ask; foreign commits → rebase onto them, or ask before `--drop-foreign` |
+| 6 | verify mismatch | Fix the listed PR (base/head/link) and rerun `verify` |
+| 9 | repo invisible to resolved gh account | Report; do not retry with another account |
+| other | raw `gh stack` code ([reference](https://github.com/github/gh-stack/blob/v0.3.0/docs/src/content/docs/reference/cli.md#exit-codes)) | Report |
 
-If there are open dependents, use the stacked workflow. Otherwise use the standalone workflow.
+## Workflow
 
-## Standalone PR Workflow
+1. `detect` first. `mode: standalone` → ordinary rebase / `--force-with-lease` push / `gh pr view` verification. `mode: stacked` and `tracked: false` → `adopt`.
+2. Edit in the worktree that owns the layer (`layers[].worktree`). Never switch another worktree's branch or start new worktrees unless asked.
+3. Commit new work on its layer; use `amend <layer>` to fold a fix into an earlier layer.
+4. `restack`, run the relevant tests per affected layer, then `push`.
+5. After pushing, wait with the `github-ci-wait` skill per PR, bottom-up.
 
-For a standalone rebase, amend, or base change:
+## Judgment the script cannot make
 
-1. Confirm the requested base branch and fetch its current remote tip.
-2. Rebase onto the remote base rather than a stale local branch.
-3. Resolve conflicts according to the intent of both sides; abort and ask if the intents conflict.
-4. Run relevant tests before pushing.
-5. Push rewritten history with `--force-with-lease`, never plain `--force`.
-6. Verify the remote PR afterward:
-   ```bash
-   gh pr view --json baseRefName,headRefName,commits,files,mergeStateStatus,reviewDecision,reviewRequests
-   ```
-7. Report tests, push result, current CI state, and any remaining blocker.
+- **CI / generated artifacts:** repair bottom-up. Reproduce at each layer, commit only that layer's delta, prove it passes, then `restack`. Never regenerate once at the tip and redistribute.
+- **Merging:** only when explicitly asked; never enable auto-merge unless asked. `land` refuses drafts; confirm approval, green required checks, and resolved blocking threads first.
+- **Splitting/reordering:** `gh stack modify` is TUI-only. Build new branches from the right base, then `gh stack unstack --local` and `adopt` the new chain.
+- **CODEOWNERS after a rewrite:** run `verify` before concluding history is wrong; check CODEOWNERS for the current paths and review-request events; remove only requests caused by a transient bad diff; re-query and report the final reviewer set.
+- **Closed/deleted layers:** never temporarily push an old SHA to a branch that open PRs target; retarget dependents first.
 
-For splitting work into independent PRs, branch each PR from the requested remote base, keep commits scoped, verify neither branch contains the other's diff, and set both PR bases explicitly.
+## Final report
 
-## Stacked PR Workflow
-
-Treat every non-tip stack branch as shared infrastructure because another PR compares against it.
-
-Before rewriting the stack:
-
-1. Map the stack bottom-up from PR base/head relationships.
-2. Capture each affected PR's base, head, commit list, changed files, review requests, and unresolved threads.
-3. Inspect internal commit churn, not only final trees:
-   ```bash
-   git log --oneline --name-status origin/base..origin/head
-   ```
-4. Do not temporarily rewind or delete a branch used as an open PR's base.
-
-For CI fixes and generated artifacts, repair bottom-up. At each layer, reproduce the failure, commit only that layer's delta, and prove that layer passes before advancing. Never generate once at the tip and distribute the result afterward; that obscures ownership and leaves earlier PRs failing.
-
-To amend an earlier stack commit:
-
-1. Create a fixup commit from the tip when practical.
-2. Autosquash from the true bottom base while updating local stack refs:
-   ```bash
-   GIT_SEQUENCE_EDITOR=: git rebase --interactive --autosquash --update-refs <bottom-base>
-   ```
-3. Verify every local stack ref points to the intended rewritten commit.
-4. Push bottom-up with `--force-with-lease`.
-5. After each push, verify that PR's base, commits, files, and requested reviewers before continuing.
-
-If a lease fails, stop, fetch, and inspect the remote update rather than overwriting it.
-
-## Retargeting, Closing, and Deleting
-
-Before retargeting or deleting a PR branch:
-
-1. List every dependent PR.
-2. Decide and verify the new base for each dependent.
-3. Retarget dependents before deleting their old base branch.
-4. Re-check each dependent diff after retargeting.
-
-Do not assume GitHub will preserve a dependent PR's intended diff when its base branch disappears.
-
-## Merging a Stack
-
-Merge only when explicitly requested. Do not convert “merge” into auto-merge unless auto-merge was explicitly requested.
-
-For each layer, bottom-up:
-
-1. Confirm approval, green required checks, resolved blocking threads, expected diff, and allowed merge method.
-2. Merge the current bottom PR without deleting a branch still needed by an open dependent.
-3. Fetch the updated target branch.
-4. Rebase the next PR onto the new remote target.
-5. Force-push with lease and wait for fresh CI.
-6. Re-verify commits, files, review state, and dependents before merging the next layer.
-
-Repeat the merge → fetch → rebase → push → wait cycle instead of merging several stale layers at once.
-
-## CODEOWNERS and Review Recovery
-
-Unexpected reviewers after a rewrite do not by themselves prove the rebase is wrong.
-
-1. Verify the current base/head, commits, and changed files first.
-2. Check CODEOWNERS for the current paths.
-3. Inspect review-request events and unresolved review threads.
-4. Remove only requests clearly caused by a transient incorrect diff or the agent's own workflow; preserve legitimate owners.
-5. Resolve addressed threads before re-requesting review. Re-request only if approval is still required afterward.
-6. Re-query and report the final reviewer set.
-
-Avoid recovering a closed stack PR by temporarily pushing an old SHA to a branch with open dependents. Prefer retargeting dependents or creating a replacement PR. Ask before an unavoidable temporary rewind.
-
-## Final Report
-
-Report:
-
-- Whether the PR was standalone or stacked and how that was determined.
-- Branches rebased, retargeted, created, deleted, or force-pushed.
-- PRs merged and whether auto-merge remained disabled.
-- Tests and post-push verification performed.
-- Current CI/review blockers.
-- Reviewer requests changed and why.
+Standalone vs stacked (from `detect`), layers rebased/pushed/merged, the final `verify` RESULT line, tests run, CI state, and reviewer changes.

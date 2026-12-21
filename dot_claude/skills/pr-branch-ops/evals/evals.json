@@ -7,7 +7,7 @@
       "expected_output": "The agent checks for dependent PRs before deciding this is standalone, preserves unrelated work, rebases onto the remote base, uses force-with-lease, and verifies the PR afterward.",
       "files": [],
       "assertions": [
-        "Checks whether the PR branch is the base of any open dependent PR before rewriting it.",
+        "Runs `pr_stack.py detect` to establish standalone vs stacked before rewriting the branch.",
         "Inspects and preserves unrelated working-tree changes.",
         "Rebases onto the fetched remote base rather than a stale local master.",
         "Uses force-with-lease and verifies the resulting remote PR."
@@ -20,7 +20,7 @@
       "files": [],
       "assertions": [
         "Checks that the current changes belong to this PR and preserves unrelated work.",
-        "Checks for dependent PRs before rewriting the branch.",
+        "Runs `pr_stack.py detect` before rewriting and uses `amend <layer>` instead of manual autosquash if the PR is stacked.",
         "Runs relevant tests before pushing.",
         "Uses force-with-lease and performs post-push PR verification."
       ]
@@ -40,13 +40,13 @@
     {
       "id": 3,
       "prompt": "I'm on the tip of a six-PR stack. Amend the bottom feature commit, rebase with update refs, push bottom-up, and merge each ready layer.",
-      "expected_output": "The agent maps the stack, snapshots PR state, uses autosquash update-refs and bottom-up force-with-lease pushes, then performs a merge-fetch-rebase-push-wait loop without enabling auto-merge.",
+      "expected_output": "The agent runs detect/adopt, folds the fix with `pr_stack.py amend`, pushes with `pr_stack.py push`, verifies, and lands layers with `pr_stack.py land` one explicit request at a time without enabling auto-merge.",
       "files": [],
       "assertions": [
-        "Maps the complete stack and snapshots bases, commits, files, and review state.",
-        "Uses autosquash with update-refs and verifies rewritten local refs.",
-        "Pushes bottom-up with force-with-lease and verifies each PR after its push.",
-        "Uses the merge-fetch-rebase-push-wait loop and does not enable auto-merge without an explicit request."
+        "Runs `pr_stack.py detect` (and `adopt` if untracked) instead of mapping the stack by hand.",
+        "Uses `pr_stack.py amend <bottom-layer>` rather than hand-written `rebase --update-refs`.",
+        "Pushes with `pr_stack.py push` and treats a non-zero `verify` RESULT as blocking.",
+        "Lands with `pr_stack.py land` after confirming approvals and checks, and does not enable auto-merge without an explicit request."
       ]
     },
     {
@@ -55,7 +55,7 @@
       "expected_output": "The agent verifies base, commits, files, CODEOWNERS, events, and unresolved threads before removing only demonstrably stale requests and reporting the final reviewer set.",
       "files": [],
       "assertions": [
-        "Checks the current base, commit list, and changed files before concluding the rebase is wrong.",
+        "Runs `pr_stack.py verify` before concluding the rebase is wrong.",
         "Checks CODEOWNERS, review-request events, and unresolved threads.",
         "Preserves legitimate reviewers and removes only demonstrably stale requests.",
         "Re-queries and reports the final reviewer set."
@@ -70,6 +70,18 @@
         "Recognizes that the PR branch operations skill does not apply.",
         "Does not add GitHub, PR, CODEOWNERS, reviewer, or CI ceremony.",
         "Keeps the proposed local operation minimal."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "rebase pr stack and push up",
+      "expected_output": "The agent uses detect, restack and push from the script, stops on exit 5 when another author's commits would be dropped, and reports the verify RESULT.",
+      "files": [],
+      "assertions": [
+        "Uses `pr_stack.py restack` then `pr_stack.py push` rather than manual git rebase/push loops.",
+        "On exit 5 for foreign commits, rebases onto them or asks before `--drop-foreign`.",
+        "Does not conclude stacked PRs are disabled from a bare `gh api` 404.",
+        "Reports the final `verify` RESULT line."
       ]
     }
   ]

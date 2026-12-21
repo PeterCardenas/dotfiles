@@ -447,6 +447,8 @@ function setup_unix() {
 
 	# Install gh extensions
 	gh extension install https://github.com/nektos/gh-act
+	# Pinned: pr-branch-ops/scripts/pr_stack.py depends on its exit codes and --json shapes.
+	gh extension install github/gh-stack --pin v0.3.0
 
 	# Install kitty and kitten cli
 	curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n
