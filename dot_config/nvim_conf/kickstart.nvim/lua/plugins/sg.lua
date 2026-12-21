@@ -248,7 +248,7 @@ return {
         acp_providers = {
           ['pi-acp'] = {
             default_config_options = {
-              model = 'claude-opus-5.5',
+              model = 'claude-opus-latest',
               thought_level = 'medium',
             },
           },
