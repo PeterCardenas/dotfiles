@@ -34,9 +34,9 @@ class PiClaudeHookBridgeTest(unittest.TestCase):
         self.assertNotIn("model:", frontmatter)
         self.assertNotIn("thinking:", frontmatter)
 
-    def test_claude_compat_strictly_typechecks_against_installed_pi(self) -> None:
+    def test_extensions_strictly_typecheck_against_installed_pi(self) -> None:
         result = subprocess.run(
-            ["tsc", "--noEmit", "--strict", "--skipLibCheck", "--target", "ES2022", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--types", "node", EXTENSION.name],
+            ["tsc", "--noEmit", "--strict", "--skipLibCheck", "--target", "ES2022", "--module", "NodeNext", "--moduleResolution", "NodeNext", "--types", "node", EXTENSION.name, "auto-reload.ts"],
             cwd=EXTENSION.parent,
             capture_output=True,
             text=True,
@@ -121,30 +121,55 @@ handlers.get("tool_result")({toolName:"edit", input:{path:"tracked.txt"}, conten
             },
         )
 
-    def test_claude_compat_appends_managed_context_without_local_instructions(self) -> None:
-        source = EXTENSION.read_text(encoding="utf-8")
-        function_source = source[source.index('async function appendClaudeInstructions'):]
-        managed_call = function_source.index('managed = await runBridge')
-        local_guard = function_source.index('const localAlreadyLoaded')
-        self.assertGreater(managed_call, local_guard)
-        self.assertIn('return managedText ? { systemPrompt: `${event.systemPrompt}${managedText}` } : undefined;', function_source)
+    def _prompt_options_after_agent_start(self, bridge_body: str, *, instructions_loaded: bool = False) -> dict:
+        """Run the real before_agent_start handler and return its result and mutated prompt options."""
+        script = r'''const path = require("node:path");
+const { createJiti } = require("jiti");
+const jiti = createJiti(__filename, { alias: { "@earendil-works/pi-coding-agent": process.env.PI_TEST_HOST_MODULE } });
+const handlers = new Map();
+jiti(process.argv[2]).default({ on(name, fn) { handlers.set(name, fn); } });
+const contextFiles = process.argv[3] === "loaded" ? [{path: path.join(process.env.HOME, "CLAUDE.md"), content: "home rules"}] : [];
+const systemPromptOptions = { cwd: process.cwd(), contextFiles, sections: {} };
+handlers.get("before_agent_start")({ systemPrompt: "base", systemPromptOptions }, { cwd: process.cwd() }).then((result) => {
+  console.log(JSON.stringify({ result: result ?? null, systemPromptOptions }));
+});'''
+        workspace = EXTENSION.parent
+        with tempfile.TemporaryDirectory(dir=workspace) as temp_dir, tempfile.TemporaryDirectory() as home:
+            host_module = self._write_pi_host_stub(Path(temp_dir))
+            harness = Path(temp_dir) / "harness.cjs"
+            harness.write_text(script, encoding="utf-8")
+            (Path(home) / "CLAUDE.md").write_text("home rules", encoding="utf-8")
+            bridge = Path(home) / ".local/bin/pi-claude-hook-bridge"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_text(f"#!/usr/bin/env python3\n{bridge_body}\n", encoding="utf-8")
+            bridge.chmod(0o755)
+            result = subprocess.run(
+                ["node", str(harness), str(EXTENSION), "loaded" if instructions_loaded else "missing"],
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "HOME": home, "PI_TEST_HOST_MODULE": str(host_module)},
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = json.loads(result.stdout)
+        # Returning systemPrompt forces the whole prompt, so every later change rewrites the cached prefix.
+        self.assertIsNone(observed["result"])
+        options = observed["systemPromptOptions"]
+        self.assertEqual([file["content"] for file in options["contextFiles"]], ["home rules"])
+        return options["sections"]
 
-    def test_claude_compat_managed_context_failure_preserves_home_claude_behavior(self) -> None:
-        source = EXTENSION.read_text(encoding="utf-8")
-        function_source = source[source.index('async function appendClaudeInstructions'):]
-        managed_call = function_source.index('managed = await runBridge')
-        managed_statement = function_source[function_source.rfind('try', 0, managed_call):function_source.index('const managedText', managed_call)]
-        self.assertIn('try', managed_statement)
-        self.assertIn('catch', managed_statement)
-        self.assertIn('managed = { action: "allow" }', managed_statement)
-        self.assertIn('const claudeInstructionsPath = join(homedir(), "CLAUDE.md");', source)
-        self.assertIn('readFileSync(claudeInstructionsPath, "utf8")', function_source)
+    MANAGED_BRIDGE = """print('{"action": "managed_context", "instructions": "managed rules"}')"""
 
-    def test_claude_compat_does_not_duplicate_local_instructions(self) -> None:
-        source = EXTENSION.read_text(encoding="utf-8")
-        self.assertIn('contextFiles.some((file) => file.path === claudeInstructionsPath)', source)
-        self.assertIn('const managedText = managed.action === "managed_context"', source)
+    def test_claude_compat_adds_instructions_as_prompt_sections(self) -> None:
+        sections = self._prompt_options_after_agent_start(self.MANAGED_BRIDGE)
+        self.assertEqual(sections, {"managed_instructions": "managed rules"})
 
+    def test_claude_compat_does_not_duplicate_loaded_home_instructions(self) -> None:
+        sections = self._prompt_options_after_agent_start(self.MANAGED_BRIDGE, instructions_loaded=True)
+        self.assertEqual(sections, {"managed_instructions": "managed rules"})
+
+    def test_claude_compat_managed_context_failure_preserves_home_instructions(self) -> None:
+        self.assertEqual(self._prompt_options_after_agent_start("raise SystemExit(3)"), {})
 
     def test_claude_stop_reason_maps_pi_stop_reasons(self) -> None:
         source = EXTENSION.read_text(encoding="utf-8")

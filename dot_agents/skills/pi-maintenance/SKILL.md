@@ -19,7 +19,7 @@ Work from `/home/pcardenas/.local/share/chezmoi` (paths below are relative to it
 - **Managed Pi settings:** `.chezmoitemplates/pi-settings.json`, merged by `dot_pi/private_agent/modify_settings.json.tmpl`. Template keys win recursively; managed arrays replace existing arrays; absent keys survive. Keep mutable preferences outside the template unless deliberately taking ownership.
 - **Installed runtime/package pins:** `dot_pi/private_agent/npm/package.json` → `~/.pi/agent/npm/package.json`.
 - **Local extension development types:** `dot_pi/private_agent/extensions/package.json` and `pnpm-lock.yaml`. These are not the runtime manifest.
-- **Extension and agent behavior:** `dot_pi/private_agent/extensions/claude-compat.ts`, `dot_pi/private_agent/agents/reviewer.md`. Reviewer model/thinking belong in template `subagents.agentOverrides`, not duplicate frontmatter.
+- **Extension and agent behavior:** `dot_pi/private_agent/extensions/claude-compat.ts`, `dot_pi/private_agent/extensions/auto-reload.ts`, `dot_pi/private_agent/agents/reviewer.md`. Add prompt text through `systemPromptOptions` sections; returning `systemPrompt` from `before_agent_start` breaks the prompt cache on every later prompt change. Reviewer model/thinking belong in template `subagents.agentOverrides`, not duplicate frontmatter.
 - **Models:** `.chezmoitemplates/pi-models.json`, `dot_pi/private_agent/modify_models.json.tmpl`, and `executable_merge_models_d.py`. Preserve other repositories' `models.d` fragments.
 - **Shared hooks:** `.chezmoitemplates/claude-settings.json`, `dot_claude/hooks/`, and `dot_local/bin/executable_pi-claude-hook-bridge`.
 - **Portable skills:** `dot_agents/skills/NAME/SKILL.md` → `~/.agents/skills/NAME/SKILL.md` (discovered by Pi).
@@ -32,7 +32,7 @@ Work from `/home/pcardenas/.local/share/chezmoi` (paths below are relative to it
 3. After updating, capture actual installed versions **before any apply can restore old pins**. Update only relevant dependencies in the tracked runtime manifest to exact versions, without `^`/`~`. Preserve unrelated pending edits; resolve any conflicting version intent with the user. Do not delete the manifest to enable updates.
 4. When changing the host, align the local extension development dependency to the intended host version and regenerate its tracked pnpm lockfile using the declared package manager. Do not blindly copy generated manifests or commit runtime `node_modules`/install caches.
 5. Confirm installed dependencies match recorded pins. Applying a manifest alone does not reconcile installed dependencies: use Pi's update/install process and recheck.
-6. Run validation below against the intended host. Then `/reload` the session or start a fresh Pi/ACP process. Disk installation success does not prove the existing session loaded new code; host updates require a process restart.
+6. Run validation below against the intended host. Then `/reload` the session or start a fresh Pi/ACP process. `auto-reload.ts` reloads idle interactive and RPC sessions by itself after skill, prompt, instruction, keybinding, or MCP changes, but only notifies about extension and settings changes. Disk installation success does not prove the existing session loaded new code; host updates require a process restart.
 
 ## Apply edits through the existing hooks
 
@@ -49,13 +49,13 @@ The shared `Edit|Write` PostToolUse hook performs targeted apply; Pi's compatibi
 Run the relevant checks from the source repo:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest test_pi_settings_modifier test_pi_migration_followups test_pi_claude_hook_bridge -v
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest test_pi_settings_modifier test_pi_migration_followups test_pi_claude_hook_bridge test_pi_auto_reload -v
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s dot_claude/hooks -p 'test_*.py' -q
 git diff --check
 ```
 
 - Version-expectation failures can reveal existing drift. Compare the baseline, intended versions, and installed host; update regression expectations only for an intentional contract change, not merely to silence failures.
-- For extension/host changes, strict-typecheck `claude-compat.ts` against the **intended host's** declarations (`tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext --types node ...`). Use the existing local dependency tree or a disposable sandbox; narrow message unions before reading `content`, never cast away incompatible types.
+- For extension/host changes, strict-typecheck `claude-compat.ts` and `auto-reload.ts` against the **intended host's** declarations (`tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext --types node ...`). Use the existing local dependency tree or a disposable sandbox; narrow message unions before reading `content`, never cast away incompatible types.
 - Validate sibling provider extensions/tests if affected. Inspect their typecheck script: a pass against an old hardcoded Pi version does not validate the new host.
 - For runtime regressions, reproduce the exact invocation and protocol in isolation. `--no-extensions` disables auto-loaded providers/hooks too; explicitly load required extensions with `-e`. A passing isolated command with different flags is not end-to-end proof.
 - Do not launch a subagent smoke test without delegation authorization. If authorized, verify a fresh-process run and its artifacts; on failure, stop and report rather than silently changing execution mode.

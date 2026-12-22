@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import {
 	isToolCallEventType,
+	type BeforeAgentStartEvent,
 	type ExtensionAPI,
 	type ToolResultEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -129,35 +130,26 @@ async function handleToolResult(event: ToolResultEvent, cwd: string) {
 
 const claudeInstructionsPath = join(homedir(), "CLAUDE.md");
 
-async function appendClaudeInstructions(event: {
-	systemPrompt: string;
-	systemPromptOptions: {
-		contextFiles?: Array<{ path: string; content: string }>;
-	};
-}): Promise<{ systemPrompt: string } | undefined> {
-	const contextFiles = event.systemPromptOptions.contextFiles ?? [];
-	const localAlreadyLoaded = contextFiles.some((file) => file.path === claudeInstructionsPath);
+// Edits prompt sections instead of returning `systemPrompt`: a returned prompt replaces the leading
+// system message on every request, so any later skill or instruction change would miss the prompt cache.
+async function addClaudeInstructions({ systemPromptOptions }: BeforeAgentStartEvent): Promise<void> {
 	let managed: BridgeResponse;
 	try {
 		managed = await runBridge({ event_type: "managed_context", cwd: process.cwd(), event: {} });
 	} catch {
 		managed = { action: "allow" };
 	}
-	const managedText = managed.action === "managed_context" ? `\n\n${managed.instructions}` : "";
-	if (localAlreadyLoaded || !existsSync(claudeInstructionsPath)) {
-		return managedText ? { systemPrompt: `${event.systemPrompt}${managedText}` } : undefined;
+	if (managed.action === "managed_context") {
+		systemPromptOptions.sections.managed_instructions = managed.instructions;
 	}
 
-	let content: string;
+	if (systemPromptOptions.contextFiles.some((file) => file.path === claudeInstructionsPath)) return;
 	try {
-		content = readFileSync(claudeInstructionsPath, "utf8");
+		const content = readFileSync(claudeInstructionsPath, "utf8");
+		systemPromptOptions.contextFiles.push({ path: claudeInstructionsPath, content });
 	} catch {
-		return managedText ? { systemPrompt: `${event.systemPrompt}${managedText}` } : undefined;
+		// The home instructions are optional.
 	}
-
-	return {
-		systemPrompt: `${event.systemPrompt}${managedText}\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n<project_instructions path="${claudeInstructionsPath}">\n${content}\n</project_instructions>\n\n</project_context>\n`,
-	};
 }
 
 export default function (pi: ExtensionAPI) {
@@ -191,7 +183,7 @@ export default function (pi: ExtensionAPI) {
 		};
 	});
 
-	pi.on("before_agent_start", async (event) => appendClaudeInstructions(event));
+	pi.on("before_agent_start", addClaudeInstructions);
 
 	pi.on("tool_result", async (event, ctx) => handleToolResult(event, ctx.cwd));
 
