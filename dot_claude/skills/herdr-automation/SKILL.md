@@ -14,9 +14,10 @@ Use `scripts/herdr_automation.py` as the sole lifecycle owner for disposable Her
 
 Both modes use a private HOME/XDG tree, exact named Herdr session, and private socket. New pane shells restore the account's real HOME/XDG paths, so Neovim, Pi, and other pane apps read and **may write** normal user config, caches, and credentials. Only Herdr's session is isolated—not the app filesystem or model context. Do not claim that prompts, downloads, plugin updates, or agent sessions are sandboxed. The launcher leaves `HERDR_CONFIG_PATH` and `HERDR_SOCKET_PATH` pointed at the private session so pane-local Herdr commands remain scoped. No credential files are copied.
 
-This skill is separate from both neighboring tools:
+This skill is separate from its neighboring tools:
 
 - Use the built-in **Herdr** skill to control the user's existing live Herdr session.
+- Use **handoff** to give work to another agent in the user's live session.
 - Prefer herdr-automation for disposable CLI/TUI workflows when normal user app state is acceptable.
 - Use **tmux-automation** for tmux-specific behavior or when Herdr is unavailable. Neither tool provides full filesystem isolation; request a disposable VM when user files must stay untouched.
 

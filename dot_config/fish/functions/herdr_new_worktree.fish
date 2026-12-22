@@ -131,7 +131,9 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
     end
 end
 
-function herdr_stol_new_worktree --description 'Create a branch worktree with stol and open it in a Herdr group' -a group project branch base
+function herdr_stol_new_worktree --description 'Create a branch worktree with stol and open it in a Herdr group' -a group project branch base focus
+    # Agent handoffs pass --no-focus so they do not pull the user out of their workspace.
+    test -n "$focus"; or set focus --focus
     set -l repo "$project/.repo"
     # Templates are what stol new reflinks; a stale one makes every worktree re-download changed blobs and LFS files.
     for template in "$project"/00-*
@@ -160,7 +162,7 @@ function herdr_stol_new_worktree --description 'Create a branch worktree with st
         printf 'stol new did not report a worktree path (got: %s).\n' "$worktree_path" >&2
         return 1
     end
-    herdr_worktree_command open --workspace "$group" --path "$worktree_path" --focus
+    herdr_worktree_command open --workspace "$group" --path "$worktree_path" $focus
 end
 
 function herdr_worktree_command --description 'Run a herdr worktree subcommand and print only its readable error'

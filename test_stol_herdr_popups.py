@@ -102,6 +102,12 @@ esac
         # The fish stol wrapper gives projects without hooks the shared cleanup hooks.
         self.assertEqual((self.project / ".stol/hooks").readlink(), self.shared_hooks)
 
+    def test_agent_handoff_opens_stol_worktree_without_focus(self):
+        call = f"functions -q herdr_new_worktree; herdr_stol_new_worktree w-parent {self.project} task/x origin/main --no-focus"
+        result = self.popup(call, "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.lines(), [f"worktree open --workspace w-parent --path {self.project}/task--x --no-focus"])
+
     def test_locked_template_stops_before_stol_copies_the_lock(self):
         lock = self.repo / ".git/worktrees/00-main/index.lock"
         lock.touch()

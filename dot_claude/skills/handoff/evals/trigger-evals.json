@@ -1,0 +1,16 @@
+[
+  {"query":"create a new herdr workspace in my default session to create a pr that does this fix","should_trigger":true},
+  {"query":"give handoff for another agent to make change in the design system for this","should_trigger":true},
+  {"query":"just give handoff for the other session to pickup","should_trigger":true},
+  {"query":"continue from previous agent iterating on octo.nvim commenting","should_trigger":true},
+  {"query":"get someone else going on the flaky test in its own worktree while we keep at this","should_trigger":true},
+  {"query":"this chat is getting long, start a fresh one that knows what we figured out","should_trigger":true},
+  {"query":"tell the agent on the sidenav pr that the tooltip bug is theirs","should_trigger":true},
+  {"query":"pick up where the last one left off","should_trigger":true},
+  {"query":"use subagents to review this diff from three angles","should_trigger":false},
+  {"query":"compare ./design-handoff (5)/ and (6)/","should_trigger":false},
+  {"query":"why does the herdr new worktree popup ask for a branch name?","should_trigger":false},
+  {"query":"commit and push","should_trigger":false},
+  {"query":"how many tokens did my sessions use last week?","should_trigger":false},
+  {"query":"test this neovim plugin in a disposable herdr session","should_trigger":false}
+]
