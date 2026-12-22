@@ -16,6 +16,7 @@ test_setup_dependencies.py
 # Ignore config files specific to linux
 {{- if ne .chezmoi.os "linux" }}
 .local/bin/fishify
+.local/bin/wl-copy
 .local/bin/wl-paste
 .config/ghostty/config_linux
 .local/bin/xdg-open

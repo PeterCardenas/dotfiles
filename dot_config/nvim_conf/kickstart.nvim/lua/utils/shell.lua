@@ -17,6 +17,7 @@ end
 ---@field stdin? string
 ---@field detach? boolean
 ---@field capture_output? boolean
+---@field timeout_ms? integer Kill the command and report failure after this long
 
 ---@class ShellCmdOutput: string[]
 ---@field stdout string[]
@@ -87,6 +88,7 @@ M.async_cmd = Async.wrap(
       cwd = opts.cwd,
       stdin = opts.stdin,
       detach = opts.detach,
+      timeout = opts.timeout_ms,
       stdout = opts.capture_output ~= false and make_stream_handler(output, 'stdout') or false,
       stderr = opts.capture_output ~= false and make_stream_handler(output, 'stderr') or false,
       -- vim.system merges this into the inherited environment (unless

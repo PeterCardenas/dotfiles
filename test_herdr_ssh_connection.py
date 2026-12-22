@@ -104,6 +104,71 @@ class HerdrClientConnectionTest(unittest.TestCase):
 
         self.assertEqual(self.active_connection(), SSH_CLIENT_CONNECTION)
 
+    def rex_connection(
+        self, principal: dict[str, object], owner: str = "client:viewer"
+    ) -> str | None:
+        """Resolve a Rex-hosted client whose block is owned by `owner`."""
+        self.proc.add(
+            101,
+            ["herdr"],
+            {"REX_BLOCK": "block:1"},
+            self.make_tty(2000.0),
+        )
+        self.add_local_client(102, last_input=1000.0)
+        responses = {
+            "block": {"block": {"owner": owner}},
+            "client": {
+                "clients": [{"client_id": "client:viewer", "principal": principal}]
+            },
+        }
+        client = DETECTOR.active_client(
+            DETECTOR.attached_clients(self.proc.root), "default"
+        )
+        with (
+            patch.object(
+                DETECTOR, "_rex_json", side_effect=lambda *args: responses[args[0]]
+            ),
+            patch.object(DETECTOR, "_local_address_for", return_value="100.64.0.2"),
+        ):
+            return DETECTOR.client_connection(client)
+
+    def test_rex_client_reports_the_address_of_the_viewing_device(self):
+        self.assertEqual(
+            self.rex_connection(
+                {"transport": "tailscale", "remote_addr": "100.64.0.1:54712"}
+            ),
+            "100.64.0.1 54712 100.64.0.2 22",
+        )
+
+    def test_rex_client_supports_ipv6_addresses(self):
+        self.assertEqual(
+            self.rex_connection(
+                {"transport": "tailscale", "remote_addr": "[fd7a::1]:54712"}
+            ),
+            "fd7a::1 54712 100.64.0.2 22",
+        )
+
+    def test_rex_app_on_this_machine_is_local(self):
+        self.assertIsNone(
+            self.rex_connection({"transport": "unix", "remote_addr": "@"})
+        )
+
+    def test_rex_block_without_a_connected_owner_is_unavailable(self):
+        with self.assertRaises(DETECTOR.ClientDetectionUnavailable):
+            self.rex_connection(
+                {"transport": "tailscale", "remote_addr": "100.64.0.1:54712"},
+                owner="client:gone",
+            )
+
+    def test_unreachable_rex_server_is_unavailable(self):
+        with patch.object(
+            DETECTOR.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired("rex", 1),
+        ):
+            with self.assertRaises(DETECTOR.ClientDetectionUnavailable):
+                DETECTOR.rex_ssh_connection("block:1")
+
     def test_clients_of_other_sessions_are_ignored(self):
         self.proc.add(
             101,

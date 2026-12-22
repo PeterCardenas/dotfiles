@@ -202,10 +202,14 @@ come from `ps` and `/dev`; a remote bridge's pipe has no equivalent to Linux's
 `/proc/<pid>/fd/0` atime. A sole remote bridge is identifiable, but if it
 shares a session with other clients, detection fails explicitly and callers
 retain their last known `SSH_CONNECTION` rather than incorrectly clearing it.
+A client running in a Rex block has no `SSH_CONNECTION`, because the Rex server
+spawns its shell. The helper instead asks Rex which device owns the block and
+reports that device's address in the same format; if Rex cannot answer,
+detection fails and callers retain their last known value.
 Pane shells adopt confirmed changes at startup and before every command, and
 the focused Neovim polls every second while background workspaces pause polling.
 Tools that branch on `SSH_CONNECTION` — `wl-paste` reading
-the macOS clipboard, `osc52_copy` choosing a passthrough — therefore target the
+the macOS clipboard, `wl-copy` writing it, `osc52_copy` choosing a passthrough — therefore target the
 machine the user is actually sitting at.
 
 Fish shells discard an inherited `TMUX`/`TMUX_PANE` pair only when the

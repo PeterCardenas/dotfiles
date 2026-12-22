@@ -11,11 +11,18 @@ The client whose input was read most recently is the one receiving keystrokes:
 a local client's controlling tty, or the stdin pipe of an SSH remote-client-bridge.
 Herdr keeps redrawing clients, which bumps input mtime above atime and keeps
 relatime updating atime on the next read.
+
+A client hosted by a Rex block has no SSH_CONNECTION even when it is viewed from
+another machine, because the Rex server spawns its shell. Rex is asked which
+device owns the block instead.
 """
 
+import ipaddress
+import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -23,6 +30,9 @@ from pathlib import Path
 
 DEFAULT_SESSION = "default"
 CLIENT_COMMAND = "herdr"
+SSH_PORT = 22
+# Neovim polls every second and fish asks before every command.
+REX_TIMEOUT_SECONDS = 0.8
 
 
 class ClientDetectionUnavailable(RuntimeError):
@@ -37,6 +47,7 @@ class HerdrClient:
     session: str
     ssh_connection: str | None
     last_input: float
+    rex_block: str | None = None
 
 
 def _read_null_separated(path: Path) -> list[str]:
@@ -139,9 +150,75 @@ def attached_clients(proc_root: Path = Path("/proc")) -> list[HerdrClient]:
                 session=session,
                 ssh_connection=environment.get("SSH_CONNECTION") or None,
                 last_input=last_input,
+                rex_block=environment.get("REX_BLOCK") or None,
             )
         )
     return clients
+
+
+def _rex_json(*args: str) -> dict:
+    """Run a read-only query against the local Rex server."""
+    try:
+        result = subprocess.run(
+            ["rex", *args, "--json", "--autostart=false"],
+            capture_output=True,
+            text=True,
+            timeout=REX_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise ClientDetectionUnavailable(result.stderr.strip() or "rex failed")
+        return json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        raise ClientDetectionUnavailable(f"cannot query rex: {error}") from error
+
+
+def _local_address_for(address: str) -> str:
+    """Return this host's address on the route to a peer; sends no packets."""
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.connect((address, SSH_PORT))
+            return probe.getsockname()[0]
+    except OSError as error:
+        raise ClientDetectionUnavailable(f"no route to {address}: {error}") from error
+
+
+def rex_ssh_connection(block_id: str) -> str | None:
+    """Describe the device viewing a Rex block in SSH_CONNECTION format.
+
+    Returns None when the block is viewed by a Rex app on this machine.
+    """
+    owner = _rex_json("block", "inspect", block_id).get("block", {}).get("owner")
+    principal = next(
+        (
+            client.get("principal", {})
+            for client in _rex_json("client", "ls").get("clients", [])
+            if client.get("client_id") == owner
+        ),
+        None,
+    )
+    if principal is None:
+        raise ClientDetectionUnavailable("the Rex block has no connected owner")
+    if principal.get("transport") == "unix":
+        return None
+    address, _, port = principal.get("remote_addr", "").rpartition(":")
+    address = address.strip("[]")
+    try:
+        ipaddress.ip_address(address)
+    except ValueError as error:
+        raise ClientDetectionUnavailable("Rex reported no client address") from error
+    return f"{address} {port} {_local_address_for(address)} {SSH_PORT}"
+
+
+def client_connection(client: HerdrClient | None) -> str | None:
+    """Return the SSH origin of a client, or None when it is local."""
+    if client is None:
+        return None
+    # Checked first: a Rex server started over SSH leaks its own stale origin.
+    if client.rex_block:
+        return rex_ssh_connection(client.rex_block)
+    return client.ssh_connection
 
 
 def _mac_ps(*args: str) -> str:
@@ -243,12 +320,12 @@ def main() -> None:
     session = current_session(os.environ.get("HERDR_SOCKET_PATH"))
     try:
         clients = attached_clients_mac(session) if sys.platform == "darwin" else attached_clients()
-        client = active_client(clients, session)
+        connection = client_connection(active_client(clients, session))
     except ClientDetectionUnavailable as error:
         print(f"herdr-client-connection: {error}", file=sys.stderr)
         sys.exit(1)
-    if client and client.ssh_connection:
-        sys.stdout.write(client.ssh_connection)
+    if connection:
+        sys.stdout.write(connection)
 
 
 if __name__ == "__main__":

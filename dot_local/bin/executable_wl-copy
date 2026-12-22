@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Wrapper for wl-copy that falls back to macOS clipboard over SSH."""
+
+import argparse
+import base64
+import ipaddress
+import logging
+import os
+import subprocess
+import sys
+
+logger = logging.getLogger(__name__)
+
+SSH_HOST = "macbook"
+SSH_CONNECT_TIMEOUT_SECONDS = 5
+SSH_RUN_TIMEOUT_SECONDS = 20
+TAILNET = ipaddress.ip_network("100.64.0.0/10")
+
+
+class MacClipboardUnreachable(RuntimeError):
+    """Raised when the macOS clipboard cannot be reached over SSH."""
+
+
+def _is_ssh_session() -> bool:
+    """Check if running inside an SSH session."""
+    return "SSH_CONNECTION" in os.environ
+
+
+def _run_on_mac(command: list[str], stdin: bytes) -> None:
+    """Run a command on the macbook, failing fast when it is unreachable."""
+    try:
+        result = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SECONDS}",
+                SSH_HOST,
+                *command,
+            ],
+            input=stdin,
+            capture_output=True,
+            timeout=SSH_RUN_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise MacClipboardUnreachable(
+            f"ssh {SSH_HOST} timed out after {SSH_RUN_TIMEOUT_SECONDS}s"
+        ) from error
+    if result.returncode != 0:
+        detail = result.stderr.decode(errors="replace").strip()
+        raise MacClipboardUnreachable(
+            detail or f"ssh {SSH_HOST} exited with {result.returncode}"
+        )
+
+
+def _is_tailnet_address(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address) in TAILNET
+    except ValueError:
+        return False
+
+
+def _require_mac_client() -> None:
+    """Refuse to copy to the mac when another tailnet device is in use.
+
+    Only tailnet addresses identify a device; the mac may legitimately appear
+    under a LAN or loopback address, so those are let through.
+    """
+    client_address = os.environ["SSH_CONNECTION"].partition(" ")[0]
+    if not _is_tailnet_address(client_address):
+        return
+    ssh_config = subprocess.run(
+        ["ssh", "-G", SSH_HOST], capture_output=True, text=True, check=False
+    ).stdout
+    mac_address = next(
+        (
+            line.split()[1]
+            for line in ssh_config.splitlines()
+            if line.startswith("hostname ")
+        ),
+        "",
+    )
+    if _is_tailnet_address(mac_address) and mac_address != client_address:
+        raise MacClipboardUnreachable(
+            f"the active client is {client_address}, not {SSH_HOST} ({mac_address})"
+        )
+
+
+def _mac_set_clipboard_text(data: bytes) -> None:
+    """Set macOS clipboard text via SSH."""
+    _run_on_mac(["pbcopy"], data)
+
+
+def _mac_set_clipboard_html(data: bytes) -> None:
+    """Set macOS clipboard HTML via SSH."""
+    encoded = base64.b64encode(data).decode("ascii")
+    script = """\
+use framework "AppKit"
+use framework "Foundation"
+on run argv
+    set htmlB64 to item 1 of argv
+    set htmlData to current application's NSData's alloc()'s initWithBase64EncodedString:htmlB64 options:0
+    if htmlData is missing value then
+        return 1
+    end if
+    set htmlText to current application's NSString's alloc()'s initWithData:htmlData encoding:(current application's NSUTF8StringEncoding)
+    set pb to current application's NSPasteboard's generalPasteboard()
+    pb's clearContents()
+    pb's setData:htmlData forType:(current application's NSPasteboardTypeHTML)
+    if htmlText is not missing value then
+        pb's setString:(htmlText as text) forType:(current application's NSPasteboardTypeString)
+    end if
+    return 0
+end run"""
+    _run_on_mac(["osascript", "-", encoded], script.encode())
+
+
+def _mac_set_clipboard_png(data: bytes) -> None:
+    """Set macOS clipboard PNG image via SSH."""
+    encoded = base64.b64encode(data).decode("ascii")
+    script = """\
+use framework "AppKit"
+use framework "Foundation"
+on run argv
+    set pngB64 to item 1 of argv
+    set pngData to current application's NSData's alloc()'s initWithBase64EncodedString:pngB64 options:0
+    if pngData is missing value then
+        return 1
+    end if
+    set pb to current application's NSPasteboard's generalPasteboard()
+    pb's clearContents()
+    pb's setData:pngData forType:(current application's NSPasteboardTypePNG)
+    return 0
+end run"""
+    _run_on_mac(["osascript", "-", encoded], script.encode())
+
+
+def main() -> None:
+    """Entry point for wl-copy wrapper."""
+    logging.basicConfig(level=logging.WARNING)
+
+    if not _is_ssh_session():
+        os.execvp("/usr/bin/wl-copy", ["/usr/bin/wl-copy"] + sys.argv[1:])
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--type", "-t", default=None)
+    parser.add_argument("--trim-newline", "-n", action="store_true")
+    args, _ = parser.parse_known_args()
+
+    data = sys.stdin.buffer.read()
+    if args.trim_newline and data.endswith(b"\n"):
+        data = data[:-1]
+
+    if args.type and args.type.startswith("image/") and args.type != "image/png":
+        parser.error("SSH clipboard image fallback supports only image/png")
+
+    try:
+        _require_mac_client()
+        if args.type == "image/png":
+            _mac_set_clipboard_png(data)
+        elif args.type == "text/html":
+            _mac_set_clipboard_html(data)
+        else:
+            _mac_set_clipboard_text(data)
+    except MacClipboardUnreachable as error:
+        logger.error("Cannot write the macOS clipboard on %s: %s", SSH_HOST, error)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
