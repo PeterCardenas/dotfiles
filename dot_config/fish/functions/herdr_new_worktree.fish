@@ -137,6 +137,13 @@ function herdr_stol_new_worktree --description 'Create a branch worktree with st
     for template in "$project"/00-*
         git -C "$template" merge --ff-only --quiet '@{upstream}' >/dev/null 2>&1
         or printf 'Could not fast-forward stol template %s; the new worktree will update it itself.\n' "$template" >&2
+        # stol new copies the template's Git dir, lock included, leaving a half-created worktree whose reset fails.
+        set -l template_lock (git -C "$template" rev-parse --path-format=absolute --git-path index.lock); or return 1
+        if test -e "$template_lock"
+            printf 'stol template %s is locked by another git process, or by a stale lock: %s\n' "$template" "$template_lock" >&2
+            printf 'Find its owner with: fuser -v %s\n' (string escape -- "$template_lock") >&2
+            return 1
+        end
     end
     # stol new --existing tracks origin/<branch> itself; only branches origin lacks need a local start point.
     if not git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; and not git -C "$repo" ls-remote --exit-code --heads origin "$branch" >/dev/null

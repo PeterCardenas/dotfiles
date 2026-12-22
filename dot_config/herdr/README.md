@@ -92,7 +92,8 @@ the popup creates worktrees with `stol new --existing <branch>` instead of
 `herdr worktree create`, so they are reflinked from the `00-*` template (seconds, near-zero
 disk) and named stol-style (`/` becomes `--`). Branches origin lacks are first created from
 the fetched default branch (or PR head); templates are fast-forwarded to their upstream first
-so new worktrees do not re-download changed blobs and LFS files. stol has no detached mode,
+so new worktrees do not re-download changed blobs and LFS files. A template with an `index.lock`
+stops creation, because stol would copy the lock into the new worktree. stol has no detached mode,
 so an empty branch is rejected. Closing a stol worktree runs `stol rm <name> --force` (firing
 the project's `pre-remove` hook; the fish `stol` wrapper links the shared, separately managed
 `~/.config/stol/hooks` into projects without hooks) and never deletes a `00-*` template, only its workspace. `clone` and New
