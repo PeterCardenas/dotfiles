@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # Load from the source file next to this test so it exercises the change under
@@ -194,6 +195,72 @@ class GuardTests(unittest.TestCase):
         with self.assertRaises(pr_stack.Fail) as ctx:
             pr_stack.guard_clean_owners(self.ctx, ["a", "b"])
         self.assertIn(str(owner), str(ctx.exception))
+
+
+class PushOrderTests(unittest.TestCase):
+    """Fallback (no stacks API) push: record gh calls instead of hitting GitHub."""
+
+    def setUp(self) -> None:
+        self.ctx = pr_stack.Ctx(
+            remote="origin", env={}, gh_user="u", repo="o/r", trunk="main"
+        )
+        self.ctx.stacks_api = "disabled"
+        self.calls: list[str] = []
+        self.remote_branches = {"main", "a"}
+        self.prs = {"a": pr(1, "a", "old-base")}
+        self.layers = [pr_stack.Layer("a", self.prs["a"]), pr_stack.Layer("b", None)]
+        stubs = {
+            "require_tracked": lambda ctx: self.layers,
+            "git": lambda *args: "",
+            "guard_foreign": lambda ctx, layers: None,
+            "open_pr_for": lambda ctx, branch: self.prs.get(branch),
+            "remote_branch_exists": lambda ctx, b: b in self.remote_branches,
+            "gh_stack": self.fake_gh_stack,
+            "run": self.fake_run,
+            "cmd_verify": lambda ctx, args: 0,
+        }
+        for name, stub in stubs.items():
+            patcher = unittest.mock.patch.object(pr_stack, name, stub, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def fake_gh_stack(self, ctx: object, *args: str) -> int:
+        self.calls.append("push")
+        self.remote_branches.add("b")
+        return 0
+
+    def fake_run(self, cmd: list[str], ctx: object = None, **_: object) -> None:
+        self.calls.append(" ".join(cmd[1:3] + cmd[-2:]))
+        if cmd[1:3] == ["pr", "edit"]:
+            branch = next(b for b, p in self.prs.items() if str(p.number) == cmd[3])
+            self.prs[branch] = pr(int(cmd[3]), branch, cmd[-1])
+
+    def push(self) -> None:
+        args = pr_stack.argparse.Namespace(drop_foreign=False)
+        self.assertEqual(pr_stack.cmd_push(self.ctx, args), 0)
+
+    def test_retargets_before_pushing(self) -> None:
+        # Regression: pushing a rebased head while its PR still targeted the old
+        # base put every trunk commit since that base in the diff, so GitHub
+        # requested ~40 unrelated code owners before the retarget ran.
+        self.push()
+        self.assertEqual(
+            self.calls, ["pr edit --base main", "push", "pr create --base a"]
+        )
+
+    def test_base_created_by_push_is_retargeted_after(self) -> None:
+        self.prs["b"] = pr(2, "b", "main")
+        self.prs["c"] = pr(3, "c", "main")
+        self.layers.append(pr_stack.Layer("c", self.prs["c"]))
+        self.push()
+        self.assertLess(self.calls.index("push"), self.calls.index("pr edit --base b"))
+        self.assertLess(
+            self.calls.index("pr edit --base main"), self.calls.index("push")
+        )
+
+    def test_missing_pr_is_created_after_push(self) -> None:
+        self.push()
+        self.assertEqual(self.calls[-1], "pr create --base a")
 
 
 if __name__ == "__main__":

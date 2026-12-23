@@ -46,6 +46,7 @@ The script picks the gh account from the remote (same mapping as the gh hook) an
 - **Splitting/reordering:** `gh stack modify` is TUI-only. Build new branches from the right base, then `gh stack unstack --local` and `adopt` the new chain.
 - **CODEOWNERS after a rewrite:** run `verify` before concluding history is wrong; check CODEOWNERS for the current paths and review-request events; remove only requests caused by a transient bad diff; re-query and report the final reviewer set.
 - **Closed/deleted layers:** never temporarily push an old SHA to a branch that open PRs target; retarget dependents first.
+- **Base changes:** retarget a PR before pushing the rebase that moves it. A head pushed against its old base puts every trunk commit since that base in the diff, and GitHub requests all of their code owners. `push` already retargets first; keep that order for anything done outside it.
 
 ## Final report
 

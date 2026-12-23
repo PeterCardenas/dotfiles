@@ -592,18 +592,40 @@ def cmd_push(ctx: Ctx, args: argparse.Namespace) -> int:
         # submit pushes atomically, opens draft PRs for new layers, and links the stack.
         code = gh_stack(ctx, "submit", "--auto", "--remote", ctx.remote)
     else:
+        # Retarget before pushing: GitHub requests code owners for every file in a
+        # PR's diff, so a rebased head briefly compared against its old base pulls
+        # in owners of all trunk commits since that base.
+        retarget_prs(ctx, layers, only_pushed_bases=True)
         code = gh_stack(ctx, "push", "--remote", ctx.remote)
         if code == 0:
+            # Bases that are new layers exist on the remote only after the push.
+            retarget_prs(ctx, layers)
             open_missing_prs(ctx, layers)
     if code != 0:
         return code
     return cmd_verify(ctx, args)
 
 
-def open_missing_prs(ctx: Ctx, layers: list[Layer]) -> None:
+def retarget_prs(
+    ctx: Ctx, layers: list[Layer], only_pushed_bases: bool = False
+) -> None:
     for branch, base in expected_bases(layers, ctx.trunk).items():
         pr = open_pr_for(ctx, branch)
-        if pr is None:
+        if pr is None or pr.base == base:
+            continue
+        if only_pushed_bases and not remote_branch_exists(ctx, base):
+            continue
+        run(["gh", "pr", "edit", str(pr.number), "--base", base], ctx)
+
+
+def remote_branch_exists(ctx: Ctx, branch: str) -> bool:
+    ref = f"refs/remotes/{ctx.remote}/{branch}"
+    return run(["git", "rev-parse", "-q", "--verify", ref], check=False).returncode == 0
+
+
+def open_missing_prs(ctx: Ctx, layers: list[Layer]) -> None:
+    for branch, base in expected_bases(layers, ctx.trunk).items():
+        if open_pr_for(ctx, branch) is None:
             run(
                 [
                     "gh",
@@ -618,8 +640,6 @@ def open_missing_prs(ctx: Ctx, layers: list[Layer]) -> None:
                 ],
                 ctx,
             )
-        elif pr.base != base:
-            run(["gh", "pr", "edit", str(pr.number), "--base", base], ctx)
 
 
 def cmd_verify(ctx: Ctx, _args: argparse.Namespace) -> int:
