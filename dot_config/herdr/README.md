@@ -57,7 +57,9 @@ New session prompts for the same repository argument as fish `clone` (for exampl
 `owner/repo` or `owner/repo.git`), creates `~/projects/` if needed, and clones there
 while streaming clone/setup output in the popup. It opens the bare repository
 container as a non-focused group parent, then opens and focuses the default-branch
-checkout as its linked child. Failures keep their output visible until Enter and
+checkout as its linked child. If `~/projects/repo` already exists and its `origin`
+matches, it opens that checkout instead of cloning; a different `origin` is an
+error. Failures keep their output visible until Enter and
 leave cloned files intact. This option remains available with no open groups.
 Only repository base workspaces that actually have linked children appear among
 the existing groups; a standalone Git workspace is not a group. If the current

@@ -42,7 +42,10 @@ class HerdrNewSessionTest(unittest.TestCase):
         self.executable("tput", "echo 100\n")
         self.executable("herdr", f"printf '%s\\n' \"$*\" >> '{self.calls}'\n" + """
 case "$1 $2" in
-  'workspace list') echo '{"result":{"workspaces":[]}}' ;;
+  'workspace list')
+    if [ -n "$WORKSPACES_JSON" ]; then printf '%s\\n' "$WORKSPACES_JSON"; else
+      echo '{"result":{"workspaces":[]}}'
+    fi ;;
   'worktree list') echo '{"result":{"source":{}}}' ;;
   'workspace create')
     [ "$FAIL_CREATE" != 1 ] || exit 1
@@ -132,6 +135,51 @@ esac
         self.assertEqual(self.calls.read_text().splitlines(), ["workspace list", "worktree list --workspace w-active"])
         self.assertIn("herdr_new_worktree failed (exit 1).", result.stderr)
         self.assertIn("Press Enter to close.", result.stderr)
+
+    def existing_clone(self, origin="alt-github.com:Owner/example.git"):
+        repo = self.projects / "example"
+        self.git("clone", "-q", str(self.remote), str(repo))
+        self.git("-C", str(repo), "config", "remote.origin.url", origin)
+        (repo / "keep").write_text("existing work")
+        self.addCleanup(lambda: self.assertEqual((repo / "keep").read_text(), "existing work"))
+        return repo
+
+    def test_existing_regular_clone_opens_without_cloning(self):
+        repo = self.existing_clone()
+        result = self.pick()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Cloning into", result.stderr)
+        self.assertEqual(self.calls.read_text().splitlines()[-1],
+                         f"workspace create --cwd {repo} --label example --focus")
+
+    def test_existing_regular_clone_focuses_its_open_workspace(self):
+        repo = self.existing_clone()
+        workspaces = {"result": {"workspaces": [
+            {"workspace_id": "w-open", "label": "example",
+             "worktree": {"repo_key": f"{repo}/.git", "is_linked_worktree": False}},
+        ]}}
+        result = self.pick(WORKSPACES_JSON=json.dumps(workspaces))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls.read_text().splitlines()[-1], "workspace focus w-open")
+        self.assertNotIn("workspace create", self.calls.read_text())
+
+    def test_existing_bare_clone_opens_default_checkout(self):
+        self.assertEqual(self.pick().returncode, 0)
+        self.calls.unlink()
+        result = self.pick()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        repo = self.projects / "example"
+        self.assertEqual(self.calls.read_text().splitlines()[-2:], [
+            f"workspace create --cwd {repo} --label example --no-focus",
+            f"worktree open --workspace w-new --path {repo / 'main'} --focus",
+        ])
+
+    def test_existing_clone_of_another_repo_is_refused(self):
+        self.existing_clone("alt-github.com:someone-else/example.git")
+        result = self.pick()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("someone-else/example", result.stderr)
+        self.assertNotIn("workspace create", self.calls.read_text())
 
     def test_workspace_create_failure_does_not_open_checkout(self):
         result = self.pick(FAIL_CREATE="1")
