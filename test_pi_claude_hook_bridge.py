@@ -121,6 +121,51 @@ handlers.get("tool_result")({toolName:"edit", input:{path:"tracked.txt"}, conten
             },
         )
 
+    def test_claude_compat_blocks_file_tool_calls_through_bridge(self) -> None:
+        script = r'''const fs = require("node:fs");
+const path = require("node:path");
+const { createJiti } = require("jiti");
+const jiti = createJiti(__filename, { alias: { "@earendil-works/pi-coding-agent": process.env.PI_TEST_HOST_MODULE } });
+const extension = jiti(process.argv[2]);
+const handlers = new Map();
+const pi = { events: { on() {} }, on(name, fn) { handlers.set(name, fn); }, registerTool() {}, registerCommand() {}, registerEntryRenderer() {}, registerFlag() {}, registerMessageRenderer() {} };
+extension.default(pi);
+(async () => {
+  const results = [];
+  for (const toolName of ["write", "edit", "read"]) results.push(await handlers.get("tool_call")({type:"tool_call", toolName, toolCallId:"1", input:{path:"x.txt"}}, {cwd:process.cwd()}) ?? null);
+  console.log(JSON.stringify(results));
+})();'''
+        workspace = EXTENSION.parent
+        with tempfile.TemporaryDirectory(dir=workspace) as temp_dir, tempfile.TemporaryDirectory() as home:
+            host_module = self._write_pi_host_stub(Path(temp_dir))
+            harness = Path(temp_dir) / "harness.cjs"
+            harness.write_text(script, encoding="utf-8")
+            bridge = Path(home) / ".local/bin/pi-claude-hook-bridge"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_text(
+                "#!/usr/bin/env python3\nimport json, os, sys\n"
+                "payload=json.load(sys.stdin)\n"
+                "print(json.dumps({'action':'block','reason':payload['event']['toolName']}))\n",
+                encoding="utf-8",
+            )
+            bridge.chmod(0o755)
+            try:
+                result = subprocess.run(
+                    ["node", str(harness), str(EXTENSION)],
+                    cwd=workspace,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "HOME": home, "PI_TEST_HOST_MODULE": str(host_module)},
+                )
+            finally:
+                harness.unlink(missing_ok=True)
+        if result.returncode != 0:
+            self.fail(f"file tool-call bridge failed (exit {result.returncode}):\\n{result.stderr}")
+        self.assertEqual(
+            json.loads(result.stdout),
+            [{"block": True, "reason": "write"}, {"block": True, "reason": "edit"}, None],
+        )
+
     def _prompt_options_after_agent_start(self, bridge_body: str, *, instructions_loaded: bool = False) -> dict:
         """Run the real before_agent_start handler and return its result and mutated prompt options."""
         script = r'''const path = require("node:path");
@@ -324,6 +369,28 @@ console.log(JSON.stringify({sent, payloads}));
                 env=env,
             )
             return json.loads(result.stdout)
+
+    def test_pi_file_tools_reach_claude_file_hooks_with_claude_field_names(self) -> None:
+        guard = (
+            "import json, sys\n"
+            "data = json.load(sys.stdin)['tool_input']\n"
+            "texts = [data.get('content') or ''] + [e.get('new_string') or '' for e in data.get('edits', [])]\n"
+            "blocked = data['file_path'].endswith('/guarded/file.txt') and any('forbidden' in t for t in texts)\n"
+            "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny' if blocked else 'allow', 'permissionDecisionReason': 'guarded'}}))\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "guard.py"
+            script.write_text(guard, encoding="utf-8")
+            settings = {"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"command": f"{sys.executable} {script}"}]}]}}
+            cases = (
+                ({"toolName": "write", "input": {"path": "guarded/file.txt", "content": "forbidden"}}, "block"),
+                ({"toolName": "edit", "input": {"path": "guarded/file.txt", "edits": [{"oldText": "a", "newText": "forbidden"}]}}, "block"),
+                ({"toolName": "edit", "input": {"path": "guarded/file.txt", "edits": [{"oldText": "forbidden", "newText": "fine"}]}}, "allow"),
+                ({"toolName": "write", "input": {"path": "other.txt", "content": "forbidden"}}, "allow"),
+            )
+            for event, expected in cases:
+                with self.subTest(event=event):
+                    self.assertEqual(self._run("tool_call", event, settings)["action"], expected)
 
     def test_managed_hooks_run_endpoint_then_remote_then_user(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -180,6 +180,18 @@ def _tool_input_with_cwd(
     if isinstance(cwd, str) and cwd:
         tool_input.setdefault("cwd", cwd)
         tool_input.setdefault("working_directory", cwd)
+    # Claude file hooks read Claude's field names; Pi's edit/write use `path` and `edits[].newText`.
+    path = tool_input.get("path")
+    if _pi_tool_name(event) in ("Edit", "Write") and isinstance(path, str) and path:
+        base = cwd if isinstance(cwd, str) and cwd else os.getcwd()
+        tool_input.setdefault("file_path", os.path.join(base, os.path.expanduser(path)))
+        edits = tool_input.get("edits")
+        if isinstance(edits, list):
+            tool_input["edits"] = [
+                {**edit, "old_string": edit.get("oldText"), "new_string": edit.get("newText")}
+                if isinstance(edit, dict) else edit
+                for edit in edits
+            ]
     return tool_input
 
 

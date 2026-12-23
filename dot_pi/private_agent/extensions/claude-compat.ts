@@ -168,7 +168,8 @@ export default function (pi: ExtensionAPI) {
 	}));
 
 	pi.on("tool_call", async (event, ctx) => {
-		if (!isToolCallEventType("bash", event)) {
+		// File edits go through the bridge too, so Claude file hooks (for example content guards) apply in Pi.
+		if (!isToolCallEventType("bash", event) && !isToolCallEventType("edit", event) && !isToolCallEventType("write", event)) {
 			return undefined;
 		}
 
