@@ -9,7 +9,6 @@ import sys
 from contextlib import contextmanager
 from typing import Callable, Iterator, Optional
 
-WORK_GH_USER = "alt-user"
 DEFAULT_GH_USER = "PeterCardenas"
 _USER_TOKEN_CACHE: dict[str, Optional[str]] = {}
 
@@ -180,10 +179,20 @@ def require_repo_remote_url(cwd: str) -> str:
 
 
 def preferred_gh_user_for_remote(remote_url: str) -> tuple[str, str]:
-    if "alt-github.com" in remote_url:
-        return WORK_GH_USER, "work remote detected"
-    if "personal-github.com" in remote_url:
-        return DEFAULT_GH_USER, "personal remote detected"
+    """Resolve the account through `gh-user-for`, which reads git config `gh-account.*`."""
+    try:
+        result = subprocess.run(
+            ["gh-user-for", "--remote", remote_url],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        result = None
+    user = result.stdout.strip() if result and result.returncode == 0 else ""
+    if user:
+        return user, "gh-account mapping for remote"
     return DEFAULT_GH_USER, "unknown remote, defaulting to personal user"
 
 

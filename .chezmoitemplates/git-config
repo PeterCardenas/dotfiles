@@ -56,3 +56,9 @@
 [credential "https://gist.github.com"]
 	helper = 
 	helper = !fish -c 'gh auth git-credential $argv'
+[gh-account "personal-github.com"]
+	user = PeterCardenas
+[gh-account "PeterCardenas"]
+	user = PeterCardenas
+[gh-account "github.com"]
+	user = PeterCardenas

@@ -80,10 +80,7 @@ return {
     upstream_branch = 'main',
     event = { 'InsertEnter', 'CmdlineEnter' },
     config = function()
-      local ssh_aliases = {
-        ['personal-github.com'] = 'github.com',
-        ['alt-github.com'] = 'github.com',
-      }
+      local ssh_aliases = require('local.github_ssh_aliases')()
       require('cmp_git').setup({
         -- Enable completion for all filetypes to get them in comments.
         filetypes = { '*' },

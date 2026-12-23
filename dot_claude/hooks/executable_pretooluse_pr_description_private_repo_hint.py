@@ -31,7 +31,7 @@ API_PULL_RE = re.compile(
     re.IGNORECASE,
 )
 PR_URL_RE = re.compile(
-    r"https?://(?:github\.com|personal-github\.com|alt-github\.com)/([^/\s]+)/([^/\s]+)/pull/\d+",
+    r"https?://(?:[\w-]+-)?github\.com/([^/\s]+)/([^/\s]+)/pull/\d+",
     re.IGNORECASE,
 )
 REPO_FLAG_RE = re.compile(r"--repo\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")

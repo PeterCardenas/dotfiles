@@ -1740,6 +1740,9 @@ class HerdrConfigContractTest(unittest.TestCase):
             'fi\n'
         )
         gh.chmod(0o755)
+        gh_user_for = bin_dir / "gh-user-for"
+        gh_user_for.write_text((ROOT / "dot_local/bin/executable_gh-user-for").read_text())
+        gh_user_for.chmod(0o755)
         result = subprocess.run(
             ["fish", "--no-config", "-c", f'''set fish_function_path {CREATE_WORKTREE.parent}
 set -l original_pwd "$PWD"
@@ -1756,7 +1759,9 @@ if test "$PWD" != "$original_pwd"; or test "$dirstack" != "$original_dirs"
 end
 exit $result'''],
             cwd=root, input=answer, text=True, capture_output=True, timeout=10,
-            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CHECKOUT": str(checkout), "CALLS": str(log), "HERDR_ACTIVE_WORKSPACE_ID": "w-child", "PR_BRANCH": pr_branch, "HERDR_ERROR": herdr_error},
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CHECKOUT": str(checkout), "CALLS": str(log), "HERDR_ACTIVE_WORKSPACE_ID": "w-child", "PR_BRANCH": pr_branch, "HERDR_ERROR": herdr_error,
+                 "GIT_CONFIG_GLOBAL": str(ROOT / ".chezmoitemplates/git-config"), "GIT_CONFIG_NOSYSTEM": "1",
+                 "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "gh-account.alt-github.com.user", "GIT_CONFIG_VALUE_0": "alt-user"},
         )
         self.assertNotEqual(result.returncode, 99, result.stderr)
         return result, log.read_text().splitlines() if log.exists() else []

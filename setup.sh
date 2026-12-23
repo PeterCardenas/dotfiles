@@ -462,10 +462,6 @@ Host personal-github.com
  	HostName github.com
 	User git
 	IdentityFile ~/.ssh/id_ed25519_personal
-Host alt-github.com
- 	HostName github.com
-	User git
-	IdentityFile ~/.ssh/id_ed25519_work
 EOF
 	fi
 	if [ ! -f "$HOME/.ssh/id_ed25519_personal" ]; then

@@ -32,6 +32,12 @@ class GhAuthTest(unittest.TestCase):
             "GIT_TERMINAL_PROMPT": "0",
             "GH_CONFIG_DIR": str(self.home / ".config/gh"),
             "GH_TOKEN": "unselected-test-token",
+            # Stands in for the account mapping another dotfiles source adds to git config.
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "gh-account.alt-github.com.user",
+            "GIT_CONFIG_VALUE_0": "alt-user",
+            "GIT_CONFIG_KEY_1": "gh-account.AltOrg.user",
+            "GIT_CONFIG_VALUE_1": "alt-user",
             "GITHUB_TOKEN": "unselected-test-token",
         }
         self.repo = self.home / "repo"
@@ -105,16 +111,16 @@ esac
             ("git status >/dev/null; gh pr view", ["token=token-PeterCardenas"]),
             ("for i in 1 2; do gh pr view; done", ["token=token-PeterCardenas"] * 2),
             ("echo $(gh pr view)", ["token=token-PeterCardenas"]),
-            ("gh pr view -R example-org/monorepo", ["token=token-alt-user"]),
-            ("gh pr view --repo=example-org/x", ["token=token-alt-user"]),
-            ("gh api repos/example-org/x/pulls", ["token=token-alt-user"]),
-            ("gh pr view https://github.com/example-org/x/pull/1", ["token=token-alt-user"]),
-            ("gh repo view example-org/x", ["token=token-alt-user"]),
+            ("gh pr view -R AltOrg/monorepo", ["token=token-alt-user"]),
+            ("gh pr view --repo=AltOrg/x", ["token=token-alt-user"]),
+            ("gh api repos/AltOrg/x/pulls", ["token=token-alt-user"]),
+            ("gh pr view https://github.com/AltOrg/x/pull/1", ["token=token-alt-user"]),
+            ("gh repo view AltOrg/x", ["token=token-alt-user"]),
             ("gh pr view -R pwntester/octo.nvim", ["token=token-PeterCardenas"]),
             ("gh auth status", ["token=active"]),
-            ("GH_TOKEN=mine gh pr view -R example-org/x", ["token=mine"]),
+            ("GH_TOKEN=mine gh pr view -R AltOrg/x", ["token=mine"]),
             (f"cd {outside}; gh pr view", ["token=active"]),
-            (f"cd {outside}; gh pr view -R example-org/x", ["token=token-alt-user"]),
+            (f"cd {outside}; gh pr view -R AltOrg/x", ["token=token-alt-user"]),
         )
         for command, expected in cases:
             with self.subTest(command=command):
@@ -136,7 +142,7 @@ esac
     def test_fish_gh_uses_repo_flag_and_command_gh_stays_real(self):
         outside = self.home / "outside"
         outside.mkdir()
-        fish = f"set fish_function_path {FUNCTIONS} $fish_function_path; gh pr view -R example-org/x; command gh pr view"
+        fish = f"set fish_function_path {FUNCTIONS} $fish_function_path; gh pr view -R AltOrg/x; command gh pr view"
         result = subprocess.run(["fish", "--no-config", "-c", fish], cwd=outside, env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["token=token-alt-user", "token=unselected-test-token"])

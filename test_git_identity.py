@@ -1,4 +1,4 @@
-"""Git identity selection for personal/work clone and init entry points."""
+"""Git identity selection for the personal clone and init entry points."""
 
 import os
 import subprocess
@@ -8,18 +8,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 FUNCTIONS = ROOT / "dot_config/fish/functions"
-WORK_FUNCTIONS = ROOT.parent / "private-dotfiles/dot_config/fish/functions"
 
 
 class GitIdentityTest(unittest.TestCase):
     def test_wrappers_select_standalone_identity_for_clone_and_init(self):
-        for identity in ("personal", "work"):
+        for identity in ("personal",):
             for operation in ("clone", "git-init"):
                 with self.subTest(identity=identity, operation=operation):
-                    if identity == "work" and not WORK_FUNCTIONS.is_dir():
-                        self.skipTest(
-                            "Work wrappers require the sibling private-dotfiles checkout"
-                        )
                     with tempfile.TemporaryDirectory() as directory:
                         home = Path(directory)
                         config_home = home / "custom config"
@@ -76,7 +71,7 @@ class GitIdentityTest(unittest.TestCase):
                             check=True,
                             capture_output=True,
                         )
-                        command = operation + ("-work" if identity == "work" else "")
+                        command = operation
                         argument = (
                             "owner/example" if operation == "clone" else "example"
                         )
@@ -102,7 +97,7 @@ $argv[3] $argv[4]
                                 "-c",
                                 script,
                                 str(FUNCTIONS),
-                                str(WORK_FUNCTIONS),
+                                str(FUNCTIONS),
                                 command,
                                 argument,
                             ],

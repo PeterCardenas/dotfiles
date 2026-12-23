@@ -47,7 +47,7 @@ Resolve one URL with JSON output and explicit gh user:
 python scripts/resolve_pr_private_images.py resolve \
   --pr-url 'https://github.com/OWNER/REPO/pull/123' \
   --src 'https://github.com/...' \
-  --gh-user 'alt-user' \
+  --gh-user 'GH_USER' \
   --json
 ```
 
@@ -56,7 +56,7 @@ Build full mapping for a PR:
 ```bash
 python scripts/resolve_pr_private_images.py map \
   --pr-url 'https://github.com/OWNER/REPO/pull/123' \
-  --gh-user 'alt-user' \
+  --gh-user 'GH_USER' \
   --json
 ```
 
@@ -66,7 +66,7 @@ Alternative input form:
 python scripts/resolve_pr_private_images.py map \
   --repo 'OWNER/REPO' \
   --pr-number 123 \
-  --gh-user 'alt-user' \
+  --gh-user 'GH_USER' \
   --json
 ```
 

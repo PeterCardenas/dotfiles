@@ -4,12 +4,12 @@ local Shell = require('utils.shell')
 
 ---@async
 local function get_gh_user()
-  local ok, output = Shell.async_cmd('git', { 'config', '--get', 'remote.origin.url' })
-  if not ok then
+  -- gh-user-for maps the origin remote through git config `gh-account.*`.
+  local ok, output = Shell.async_cmd('gh-user-for', {})
+  if not ok or not output[1] or output[1] == '' then
     return 'PeterCardenas'
   end
-  local url = output[1]
-  return url:match('^alt%-github%.com') ~= nil and 'alt-user' or 'PeterCardenas'
+  return output[1]
 end
 
 ---@async

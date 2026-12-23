@@ -35,7 +35,6 @@ gui:
       "Peter Cardenas": "yellow"
       "PeterCardenas": "yellow"
       "PeterPCardenas": "yellow"
-      "alt-user": "yellow"
       "*": "white"
     branchColorPatterns:
       "^pcardenas(/|$)": "yellow"

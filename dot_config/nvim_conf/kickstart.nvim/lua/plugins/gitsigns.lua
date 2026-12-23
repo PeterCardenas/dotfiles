@@ -518,10 +518,7 @@ return {
         debug = {
           notify_missing_timeline_items = false,
         },
-        ssh_aliases = {
-          ['personal-github.com'] = 'github.com',
-          ['alt-github.com'] = 'github.com',
-        },
+        ssh_aliases = require('local.github_ssh_aliases')(),
         gh_env = {
           GH_TOKEN = vim.env.GH_TOKEN,
         },
