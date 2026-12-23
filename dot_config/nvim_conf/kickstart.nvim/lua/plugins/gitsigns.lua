@@ -527,6 +527,8 @@ return {
         picker = 'fzf-lua',
         default_merge_method = 'squash',
         snippet_context_lines = 6,
+        -- Read the right side of reviews from the checked-out PR branch instead of fetching each file from GitHub.
+        use_local_fs = true,
         suppress_missing_scope = {
           projects_v2 = true,
         },
