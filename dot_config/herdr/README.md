@@ -75,7 +75,11 @@ containing the shared Git directory). Named branches use a slash-to-hyphen slug
 for their directory name. A URL such as `https://github.com/owner/repo/pull/123`
 uses `gh` to resolve the PR's actual branch name, fetches that repository's PR
 head (including fork PRs), and creates a focused worktree with that branch checked
-out at the fetched commit, without switching any existing checkout. The directory
+out at the fetched commit, without switching any existing checkout. Like
+`gh pr checkout`, the new branch tracks the PR head: `<remote>/<branch>` when a
+remote points at the head repository, otherwise `refs/pull/<n>/head` on the PR's
+repository. octo.nvim's `use_local_fs` relies on that upstream to recognize the
+PR branch instead of asking to check it out again. An existing upstream is kept. The directory
 name uses the same slash-to-hyphen slug as named branches. The PR lookup runs
 through the Fish `gh` override in the selected group's checkout, so its `origin`
 SSH alias selects the work/personal account. The caller's directory and directory

@@ -62,6 +62,7 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
 
     set -l base
     set -l default_name
+    set -l head_repo
     set -l pull_request (string match -gr '^https://github\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)(?:[/?#].*)?$' -- "$branch")
     if test (count $pull_request) -eq 2
         # Fetching a PR into an unrelated repository downloads its whole history there, and skips stol when only the PR's repo uses it.
@@ -86,10 +87,13 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
         end
         # gh selects its account from origin; restore the caller's directory even if auth fails.
         pushd "$checkout" >/dev/null; or return 1
-        set branch (gh pr view "https://github.com/$pull_request[1]/pull/$pull_request[2]" --json headRefName --jq .headRefName)
+        set -l pull_request_head (gh pr view "https://github.com/$pull_request[1]/pull/$pull_request[2]" \
+            --json headRefName,headRepository --jq '.headRefName, (.headRepository.nameWithOwner // "")')
         set -l gh_status $status
         popd >/dev/null
         test "$gh_status" -eq 0; or return 1
+        set branch $pull_request_head[1]
+        set head_repo $pull_request_head[2]
         git check-ref-format --branch "$branch" >/dev/null; or return 1
     else if string match -q '*://*' -- "$branch"
         printf '%s\n' 'Expected a branch name or GitHub PR URL (https://github.com/owner/repo/pull/123).' >&2
@@ -126,7 +130,10 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
     end
 
     if test -n "$stol_project"
-        herdr_stol_new_worktree "$group" "$stol_project" "$branch" "$base"
+        herdr_stol_new_worktree "$group" "$stol_project" "$branch" "$base"; or return
+        if test (count $pull_request) -eq 2
+            herdr_track_pull_request_branch "$checkout" "$branch" "$pull_request[1]" "$pull_request[2]" "$head_repo"
+        end
         return
     end
 
@@ -136,6 +143,9 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
     if test -n "$branch"
         set -l worktree_path "$worktree_dir"/(string replace --all / - -- "$branch")
         herdr_add_branch_worktree "$checkout" "$branch" "$base" "$worktree_path"; or return 1
+        if test (count $pull_request) -eq 2
+            herdr_track_pull_request_branch "$checkout" "$branch" "$pull_request[1]" "$pull_request[2]" "$head_repo"
+        end
         if not herdr_worktree_command open --workspace "$group" --path "$worktree_path" --focus
             printf 'Checkout remains at %s\n' "$worktree_path" >&2
             return 1
@@ -170,13 +180,41 @@ function herdr_add_branch_worktree --description 'Add a worktree for a new or ex
     end
 end
 
-function herdr_checkout_has_github_repo --description 'Check whether any remote of a checkout is the GitHub owner/repo' -a checkout repo
-    # Any remote counts, so a fork's group accepts PR URLs from its upstream.
-    for url in (git -C "$checkout" config --get-regexp '^remote\..*\.url$' | string replace -r '^\S+ ' '')
-        set -l remote_repo (string match -gr 'github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$' -- "$url"); or continue
-        test (string lower -- "$remote_repo") = (string lower -- "$repo"); and return 0
+function herdr_track_pull_request_branch --description 'Give a PR branch the upstream gh pr checkout would' -a checkout branch base_repo pr_number head_repo
+    # octo.nvim's use_local_fs only treats the checkout as the PR branch when its upstream names the PR head;
+    # without one, every review asks to check the PR out again. Keep an upstream that already exists (stol sets origin's).
+    git -C "$checkout" config --get "branch.$branch.merge" >/dev/null; and return 0
+    set -l remote (herdr_github_repo_remote "$checkout" "$head_repo")
+    if test -n "$remote"
+        # The pinned helper matches the PR fetch: a raw `gh auth setup-git` helper picks the wrong account for private repos.
+        git -C "$checkout" -c credential.https://github.com.helper= -c "credential.https://github.com.helper=!fish -c 'gh auth git-credential \$argv'" \
+            fetch "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch"
+        and git -C "$checkout" branch --quiet --set-upstream-to="$remote/$branch" "$branch"
+        and return 0
+        printf 'Could not track %s/%s; tracking the PR ref instead.\n' "$remote" "$branch" >&2
+    end
+    # Same as gh pr checkout when the head repository (a fork, or a deleted branch) has no usable remote.
+    git -C "$checkout" config "branch.$branch.remote" "https://github.com/$base_repo.git"
+    and git -C "$checkout" config "branch.$branch.merge" "refs/pull/$pr_number/head"
+    or printf 'Could not set an upstream for %s; octo.nvim will offer to check the PR out.\n' "$branch" >&2
+end
+
+function herdr_github_repo_remote --description 'Print the first remote of a checkout whose URL is the GitHub owner/repo' -a checkout repo
+    test -n "$repo"; or return 1
+    for entry in (git -C "$checkout" config --get-regexp '^remote\..*\.url$')
+        set -l parts (string match -gr '^remote\.(.+)\.url (.*)$' -- "$entry"); or continue
+        set -l remote_repo (string match -gr 'github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$' -- "$parts[2]"); or continue
+        if test (string lower -- "$remote_repo") = (string lower -- "$repo")
+            printf '%s\n' "$parts[1]"
+            return 0
+        end
     end
     return 1
+end
+
+function herdr_checkout_has_github_repo --description 'Check whether any remote of a checkout is the GitHub owner/repo' -a checkout repo
+    # Any remote counts, so a fork's group accepts PR URLs from its upstream.
+    herdr_github_repo_remote "$checkout" "$repo" >/dev/null
 end
 
 function herdr_stol_new_worktree --description 'Create a branch worktree with stol and open it in a Herdr group' -a group project branch base focus

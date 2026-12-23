@@ -1589,7 +1589,7 @@ class HerdrConfigContractTest(unittest.TestCase):
                 other = root / "other"
                 subprocess.run(["git", "-C", str(other), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "PR head"], check=True)
                 head = subprocess.check_output(["git", "-C", str(other), "rev-parse", "HEAD"], text=True).strip()
-                subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "HEAD:refs/pull/42/head"], check=True)
+                subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "HEAD:refs/pull/42/head", "HEAD:refs/heads/feature/review"], check=True)
                 subprocess.run(["git", "-C", str(checkout), "config", f"url.{root / 'remote.git'}.insteadOf", "https://github.com/owner/repo.git"], check=True)
                 subprocess.run(["git", "-C", str(checkout), "symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], check=True)
 
@@ -1602,12 +1602,45 @@ class HerdrConfigContractTest(unittest.TestCase):
                 self.assertEqual(self._git_output(worktree, "rev-parse", "HEAD"), head)
                 self.assertEqual(self._git_output(worktree, "branch", "--show-current"), "feature/review")
                 self.assertEqual((root / "calls.gh").read_text().strip(),
-                                 "pr view https://github.com/owner/repo/pull/42 --json headRefName --jq .headRefName")
+                                 "pr view https://github.com/owner/repo/pull/42 --json headRefName,headRepository "
+                                 "--jq .headRefName, (.headRepository.nameWithOwner // \"\")")
+                # octo.nvim's use_local_fs recognizes the PR branch only through its upstream.
+                self.assertEqual(self._git_output(worktree, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"), "origin/feature/review")
                 # gh auth setup-git (rerun by other tools) resets the global helper to raw gh, so the fetch pins the account-selecting override.
                 self.assertIn(
                     f"-C {checkout} -c credential.https://github.com.helper= -c credential.https://github.com.helper=!fish -c 'gh auth git-credential $argv' "
                     "fetch https://github.com/owner/repo.git refs/pull/42/head",
                     (root / "calls.git").read_text().splitlines())
+
+    def test_worktree_popup_tracks_pull_request_ref_like_gh_without_head_remote(self):
+        # Fork heads have no remote here; a same-repo head whose branch is gone has no branch to track.
+        for head_repo, push_branch in (("fork/repo", True), ("owner/repo", False)):
+            with self.subTest(head_repo=head_repo), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                checkout, _ = self._worktree_popup_remote(root)
+                refs = ["HEAD:refs/pull/42/head"] + (["HEAD:refs/heads/feature/review"] if push_branch else [])
+                subprocess.run(["git", "-C", str(root / "other"), "push", "-q", "origin", *refs], check=True)
+
+                result, calls = self._run_worktree_popup(root, checkout, "https://github.com/owner/repo/pull/42\n", pr_head_repo=head_repo)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(calls), 1)
+                worktree = checkout / "feature-review"
+                self.assertEqual(self._git_output(worktree, "config", "branch.feature/review.remote"), "https://github.com/owner/repo.git")
+                self.assertEqual(self._git_output(worktree, "config", "branch.feature/review.merge"), "refs/pull/42/head")
+
+    def test_worktree_popup_keeps_existing_pull_request_branch_upstream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, _ = self._worktree_popup_remote(root)
+            subprocess.run(["git", "-C", str(root / "other"), "push", "-q", "origin", "HEAD:refs/pull/42/head", "HEAD:refs/heads/feature/review"], check=True)
+            subprocess.run(["git", "-C", str(checkout), "fetch", "-q", "origin"], check=True)
+            subprocess.run(["git", "-C", str(checkout), "branch", "-q", "--track", "feature/review", "origin/main"], check=True)
+
+            result, _ = self._run_worktree_popup(root, checkout, "https://github.com/owner/repo/pull/42\n")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self._git_output(checkout / "feature-review", "rev-parse", "--abbrev-ref", "@{u}"), "origin/main")
 
     def test_worktree_popup_stops_if_pull_request_fetch_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1707,7 +1740,7 @@ class HerdrConfigContractTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(checkout), "remote", "set-url", "origin", "https://github.com/owner/repo.git"], check=True)
         return checkout, latest
 
-    def _run_worktree_popup(self, root, checkout, answer, pr_branch="feature/review", herdr_error=""):
+    def _run_worktree_popup(self, root, checkout, answer, pr_branch="feature/review", herdr_error="", pr_head_repo="owner/repo"):
         bin_dir = root / "bin"
         bin_dir.mkdir(exist_ok=True)
         log = root / "calls"
@@ -1736,7 +1769,7 @@ class HerdrConfigContractTest(unittest.TestCase):
             '  printf "%s\\n" "$*" > "$CALLS.gh"\n'
             '  printf "%s\\n" "$PWD" "$GH_TOKEN" > "$CALLS.context"\n'
             '  [ "$PR_BRANCH" != error ] || exit 1\n'
-            '  printf "%s\\n" "$PR_BRANCH"\n'
+            '  printf "%s\\n" "$PR_BRANCH" "$PR_HEAD_REPO"\n'
             'fi\n'
         )
         gh.chmod(0o755)
@@ -1759,7 +1792,7 @@ if test "$PWD" != "$original_pwd"; or test "$dirstack" != "$original_dirs"
 end
 exit $result'''],
             cwd=root, input=answer, text=True, capture_output=True, timeout=10,
-            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CHECKOUT": str(checkout), "CALLS": str(log), "HERDR_ACTIVE_WORKSPACE_ID": "w-child", "PR_BRANCH": pr_branch, "HERDR_ERROR": herdr_error,
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CHECKOUT": str(checkout), "CALLS": str(log), "HERDR_ACTIVE_WORKSPACE_ID": "w-child", "PR_BRANCH": pr_branch, "PR_HEAD_REPO": pr_head_repo, "HERDR_ERROR": herdr_error,
                  "GIT_CONFIG_GLOBAL": str(ROOT / ".chezmoitemplates/git-config"), "GIT_CONFIG_NOSYSTEM": "1",
                  "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "gh-account.alt-github.com.user", "GIT_CONFIG_VALUE_0": "alt-user"},
         )
