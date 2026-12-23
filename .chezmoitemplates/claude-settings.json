@@ -41,6 +41,17 @@
     "pr": ""
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"export PATH=$HOME/.local/share/agent-bin:\\$PATH\" >> \"$CLAUDE_ENV_FILE\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": ".*[Ss]lack.*",

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Print the gh account that should run `gh ARGS...` from the current directory.
+
+Exits 1 without output when there is no preference, so the caller should use
+the active account. Shared by the fish `gh` function and the agent-only gh
+wrapper so both choose the same account.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+
+WORK_USER = "alt-user"
+PERSONAL_USER = "PeterCardenas"
+USER_BY_OWNER = {
+    "example-org": WORK_USER,
+    "example-org": WORK_USER,
+    "example-org": WORK_USER,
+    "petercardenas": PERSONAL_USER,
+}
+# These manage or report accounts themselves; forcing a token would hide the
+# keyring accounts they are meant to act on.
+ACCOUNT_AUTH_SUBCOMMANDS = {"login", "logout", "refresh", "setup-git", "status", "switch"}
+
+OWNER_PATTERNS = (
+    re.compile(r"github\.com[/:]([\w.-]+)/"),
+    re.compile(r"^/?(?:repos|orgs|users)/([\w.-]+)"),
+    re.compile(r"\b(?:repo|org|user):([\w.-]+)"),
+)
+REPO_ARG = re.compile(r"^(?:[\w.-]+/)?([\w.-]+)/[\w.-]+$")
+
+
+def flag_values(args: list[str], names: tuple[str, ...]) -> list[str]:
+    values = []
+    for index, arg in enumerate(args):
+        for name in names:
+            if arg == name and index + 1 < len(args):
+                values.append(args[index + 1])
+            elif arg.startswith(name + "="):
+                values.append(arg[len(name) + 1 :])
+            elif name == "-R" and arg.startswith("-R") and len(arg) > 2:
+                values.append(arg[2:])
+    return values
+
+
+def explicit_owners(args: list[str]) -> list[str]:
+    owners = []
+    for value in flag_values(args, ("-R", "--repo")):
+        match = REPO_ARG.match(value.removeprefix("https://").removeprefix("github.com/"))
+        if match:
+            owners.append(match.group(1))
+    owners += flag_values(args, ("--owner",))
+    if args[:1] == ["repo"]:
+        owners += [m.group(1) for arg in args[2:] if (m := REPO_ARG.match(arg))]
+    for arg in args:
+        for pattern in OWNER_PATTERNS:
+            owners += pattern.findall(arg)
+    return owners
+
+
+def origin_url() -> str:
+    result = subprocess.run(
+        ["git", "config", "--get", "remote.origin.url"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def user_for(args: list[str]) -> str | None:
+    if args[:1] == ["auth"] and (
+        args[1:2] and args[1] in ACCOUNT_AUTH_SUBCOMMANDS or flag_values(args, ("-u", "--user"))
+    ):
+        return None
+    for owner in explicit_owners(args):
+        if user := USER_BY_OWNER.get(owner.lower()):
+            return user
+    remote = origin_url()
+    if "alt-github.com" in remote:
+        return WORK_USER
+    if "personal-github.com" in remote:
+        return PERSONAL_USER
+    match = OWNER_PATTERNS[0].search(remote)
+    return USER_BY_OWNER.get(match.group(1).lower()) if match else None
+
+
+if __name__ == "__main__":
+    selected = user_for(sys.argv[1:])
+    if selected is None:
+        sys.exit(1)
+    print(selected)

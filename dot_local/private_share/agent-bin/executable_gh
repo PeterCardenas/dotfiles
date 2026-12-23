@@ -1,0 +1,28 @@
+#!/bin/sh
+# Agent-only gh: picks the account for the target repo on every call, so
+# compound commands, loops and `cd` all get the right one. Interactive shells
+# do not have this directory on PATH; `command gh` there stays the real gh.
+self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+real_gh=
+IFS=:
+for dir in $PATH; do
+	if [ "$dir" != "$self_dir" ] && [ -x "$dir/gh" ]; then
+		real_gh=$dir/gh
+		break
+	fi
+done
+unset IFS
+if [ -z "$real_gh" ]; then
+	echo "gh wrapper: no real gh found on PATH" >&2
+	exit 127
+fi
+
+# An explicit GH_TOKEN is the caller's own account choice.
+if [ -z "${GH_TOKEN-}" ] && user=$(gh-user-for "$@"); then
+	GH_TOKEN=$("$real_gh" auth token --user "$user") || {
+		echo "gh wrapper: no token for $user; run \`gh auth login\` for that account" >&2
+		exit 1
+	}
+	export GH_TOKEN
+fi
+exec "$real_gh" "$@"

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import {
 	isToolCallEventType,
@@ -153,6 +153,10 @@ async function addClaudeInstructions({ systemPromptOptions }: BeforeAgentStartEv
 }
 
 export default function (pi: ExtensionAPI) {
+	// Agent shells get a gh that picks the account per call; interactive shells keep the real gh.
+	const agentBin = join(homedir(), ".local", "share", "agent-bin");
+	const path = process.env.PATH ?? "";
+	if (!path.split(delimiter).includes(agentBin)) process.env.PATH = [agentBin, path].filter(Boolean).join(delimiter);
 	// A Stop-hook follow-up re-enters as a prompt of the run it triggers, so the run's own messages
 	// identify the recursion. A follow-up that was cancelled or never delivered simply never appears.
 	let lastFollowUpText: string | undefined;

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -269,12 +268,6 @@ def gh_known_users() -> list[str]:
         if isinstance(login, str) and login:
             users.append(login)
     return users
-
-
-def gh_token_command_expr(user: str) -> str:
-    """Return a shell command substitution that resolves `gh auth token` for *user*."""
-    cmd = ["command", "gh", "auth", "token", "--user", user]
-    return "$(" + " ".join(shlex.quote(part) for part in cmd) + ")"
 
 
 def gh_token_for_user(user: str) -> Optional[str]:

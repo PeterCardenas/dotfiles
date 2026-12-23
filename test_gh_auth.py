@@ -1,5 +1,7 @@
 """GitHub consumers use the Fish account-selection override, without real credentials."""
+import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -7,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 FUNCTIONS = ROOT / "dot_config/fish/functions"
+AGENT_BIN = ROOT / "dot_local/private_share/agent-bin"
 
 
 class GhAuthTest(unittest.TestCase):
@@ -42,9 +45,18 @@ class GhAuthTest(unittest.TestCase):
     IFS= read -r protocol
     [ "$protocol" = protocol=https ] || exit 1
     printf 'username=test-user\npassword=%s\n' "$GH_TOKEN" ;;
+  *) printf 'token=%s\n' "${GH_TOKEN-active}" ;;
 esac
 ''')
+        self.install(ROOT / "dot_local/bin/executable_gh-user-for", self.bin / "gh-user-for")
+        self.agent_bin = self.home / ".local/share/agent-bin"
+        self.agent_bin.mkdir(parents=True)
+        self.install(AGENT_BIN / "executable_gh", self.agent_bin / "gh")
         self.executable("bob", 'printf "%s\\n" "$GITHUB_TOKEN"\n')
+
+    def install(self, source, target):
+        target.write_text(source.read_text())
+        target.chmod(0o755)
 
     def executable(self, name, script):
         path = self.bin / name
@@ -76,6 +88,66 @@ esac
                     result = subprocess.run(["git", "credential", "fill"], input=f"protocol=https\nhost={host}\n\n", cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue(f"password=token-{user}\n" in result.stdout, "Credential helper did not use the repository-selected test token")
+
+    def agent_shell(self, command, cwd=None, **env):
+        agent_env = {key: value for key, value in self.env.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        agent_env["PATH"] = f"{self.agent_bin}:{agent_env['PATH']}"
+        result = subprocess.run(["bash", "-c", command], cwd=cwd or self.repo, env={**agent_env, **env}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
+    def test_agent_gh_selects_account_for_every_call(self):
+        self.select_remote("personal-github.com")
+        outside = self.home / "outside"
+        outside.mkdir()
+        cases = (
+            ("gh pr view", ["token=token-PeterCardenas"]),
+            ("git status >/dev/null; gh pr view", ["token=token-PeterCardenas"]),
+            ("for i in 1 2; do gh pr view; done", ["token=token-PeterCardenas"] * 2),
+            ("echo $(gh pr view)", ["token=token-PeterCardenas"]),
+            ("gh pr view -R example-org/monorepo", ["token=token-alt-user"]),
+            ("gh pr view --repo=example-org/x", ["token=token-alt-user"]),
+            ("gh api repos/example-org/x/pulls", ["token=token-alt-user"]),
+            ("gh pr view https://github.com/example-org/x/pull/1", ["token=token-alt-user"]),
+            ("gh repo view example-org/x", ["token=token-alt-user"]),
+            ("gh pr view -R pwntester/octo.nvim", ["token=token-PeterCardenas"]),
+            ("gh auth status", ["token=active"]),
+            ("GH_TOKEN=mine gh pr view -R example-org/x", ["token=mine"]),
+            (f"cd {outside}; gh pr view", ["token=active"]),
+            (f"cd {outside}; gh pr view -R example-org/x", ["token=token-alt-user"]),
+        )
+        for command, expected in cases:
+            with self.subTest(command=command):
+                self.assertEqual(self.agent_shell(command), expected)
+
+    def test_agent_gh_follows_cd_into_another_repo(self):
+        work = self.home / "work"
+        subprocess.run(["git", "init", "-q", str(work)], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(work), "config", "remote.origin.url", "alt-github.com:o/r"], env=self.env, check=True)
+        self.select_remote("personal-github.com")
+        self.assertEqual(self.agent_shell(f"gh pr view; cd {work}; gh pr view"), ["token=token-PeterCardenas", "token=token-alt-user"])
+
+    def test_agent_gh_fails_instead_of_using_wrong_account(self):
+        self.select_remote("alt-github.com")
+        result = subprocess.run(["bash", "-c", "gh pr view"], cwd=self.repo, env={**self.env, "PATH": f"{self.agent_bin}:{self.env['PATH']}", "GH_TOKEN": "", "FAIL_AUTH": "1"}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+
+    def test_fish_gh_uses_repo_flag_and_command_gh_stays_real(self):
+        outside = self.home / "outside"
+        outside.mkdir()
+        fish = f"set fish_function_path {FUNCTIONS} $fish_function_path; gh pr view -R example-org/x; command gh pr view"
+        result = subprocess.run(["fish", "--no-config", "-c", fish], cwd=outside, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["token=token-alt-user", "token=unselected-test-token"])
+
+    def test_claude_session_start_puts_agent_bin_first(self):
+        settings = (ROOT / ".chezmoitemplates/claude-settings.json").read_text()
+        command = re.search(r'"command": ("echo [^\n]*CLAUDE_ENV_FILE[^\n]*"),', settings).group(1)
+        env_file = self.home / "claude-env"
+        subprocess.run(["bash", "-c", json.loads(command)], env={**self.env, "CLAUDE_ENV_FILE": str(env_file)}, check=True)
+        result = subprocess.run(["bash", "-c", f". {env_file}; command -v gh"], env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.stdout.strip(), f"{self.home}/.local/share/agent-bin/gh")
 
 
 if __name__ == "__main__":

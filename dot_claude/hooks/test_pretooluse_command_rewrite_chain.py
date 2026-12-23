@@ -187,7 +187,6 @@ class RealChainTest(unittest.TestCase):
     def test_ships_the_git_sanitizer_and_rtk_last(self) -> None:
         argvs = [" ".join(argv) for _prefilter, argv in self.module.CHAIN]
         self.assertTrue(any("pretooluse_git_sanitize.py" in a for a in argvs))
-        self.assertTrue(any("pretooluse_gh_user.py" in a for a in argvs))
         self.assertEqual(argvs[-1], "rtk hook claude")
 
     def test_prefilters_admit_every_command_their_link_handles(self) -> None:
@@ -214,7 +213,7 @@ class RealChainTest(unittest.TestCase):
             for prefilter, argv in self.module.CHAIN
             if prefilter is not None and not prefilter.search("ls -la")
         ]
-        self.assertEqual(len(skipped), 2)
+        self.assertEqual(len(skipped), 1)
 
 
 if __name__ == "__main__":

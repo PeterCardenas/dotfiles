@@ -34,7 +34,6 @@ _GIT_OR_GH_RE = re.compile(r"\b(?:git|gh)\b")
 # Order matters: sanitizing runs on the real command, and rtk runs last so it
 # rewrites what will actually execute.
 CHAIN: tuple[tuple[re.Pattern[str] | None, list[str]], ...] = (
-    (_GIT_OR_GH_RE, [sys.executable, str(HOOKS_DIR / "pretooluse_gh_user.py")]),
     (_GIT_OR_GH_RE, [sys.executable, str(HOOKS_DIR / "pretooluse_git_sanitize.py")]),
     (None, ["rtk", "hook", "claude"]),
 )
