@@ -1,6 +1,7 @@
 """Contract tests for the approved Herdr 0.9.1 configuration boundary."""
 import json
 import os
+import pty
 import re
 import shutil
 import subprocess
@@ -1457,8 +1458,7 @@ class HerdrConfigContractTest(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                "worktree create --workspace w-parent --branch feature/new-worktree --base origin/trunk "
-                "--path /repo/feature-new-worktree --focus"
+                "worktree open --workspace w-parent --path /repo/feature-new-worktree --focus"
             ],
         )
 
@@ -1469,8 +1469,66 @@ class HerdrConfigContractTest(unittest.TestCase):
             result, calls = self._run_worktree_popup(root, checkout, "feature/new\n")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "origin/main"], text=True).strip(), latest)
-            self.assertEqual(len(calls), 1)
-            self.assertIn("--branch feature/new --base origin/main", calls[0])
+            worktree = checkout / "feature-new"
+            self.assertEqual(calls, [f"worktree open --workspace w-parent --path {worktree} --focus"])
+            self.assertEqual(self._git_output(worktree, "rev-parse", "HEAD"), latest)
+            self.assertEqual(self._git_output(worktree, "rev-parse", "--abbrev-ref", "HEAD", "HEAD@{upstream}"), "feature/new\norigin/main")
+
+    def test_worktree_popup_checks_out_existing_local_branch_without_moving_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, latest = self._worktree_popup_remote(root)
+            old = self._git_output(checkout, "rev-parse", "HEAD")
+            self._git_output(checkout, "branch", "feature/old")
+            result, _ = self._run_worktree_popup(root, checkout, "feature/old\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(old, latest)
+            self.assertEqual(self._git_output(checkout / "feature-old", "rev-parse", "HEAD"), old)
+            self.assertEqual(self._git_output(checkout / "feature-old", "branch", "--show-current"), "feature/old")
+
+    def test_worktree_popup_removes_checkout_when_branch_cannot_be_created(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout, _ = self._worktree_popup_remote(root)
+            self._git_output(checkout, "branch", "feature")
+            result, calls = self._run_worktree_popup(root, checkout, "feature/new\n")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(calls, [])
+            self.assertFalse((checkout / "feature-new").exists())
+
+    def test_cancelling_popup_mid_checkout_leaves_nothing_behind(self):
+        for cancel in ("ctrl-c", "close popup"):
+            with self.subTest(cancel=cancel), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                checkout, _ = self._worktree_popup_remote(root)
+                started = root / "started"
+                (checkout / ".gitattributes").write_text("*.slow filter=slow\n")
+                (checkout / "file.slow").write_text("content\n")
+                self._git_output(checkout, "add", ".")
+                self._git_output(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "slow")
+                self._git_output(checkout, "config", "filter.slow.smudge", f"touch '{started}'; sleep 5; cat")
+                script = (f"set fish_function_path {CREATE_WORKTREE.parent}; functions -q herdr_new_worktree; "
+                          f"herdr_add_branch_worktree '{checkout}' feature/new main '{root}/feature-new'")
+                pid, terminal = pty.fork()
+                if pid == 0:
+                    os.execvp("fish", ["fish", "--no-config", "-c", script])
+                deadline = time.monotonic() + 10
+                while not started.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue((root / "feature-new").exists(), "Checkout never started")
+                if cancel == "ctrl-c":
+                    os.write(terminal, b"\x03")
+                    os.waitpid(pid, 0)
+                    os.close(terminal)
+                else:
+                    os.close(terminal)
+                    os.waitpid(pid, 0)
+                deadline = time.monotonic() + 3
+                while (root / "feature-new").exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse((root / "feature-new").exists())
+                self.assertEqual(self._git_output(checkout, "branch", "--list", "feature/new"), "")
+                self.assertEqual(self._git_output(checkout, "worktree", "list", "--porcelain").count("worktree "), 1)
 
     def test_worktree_popup_switches_to_workspace_when_branch_is_already_checked_out(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1483,16 +1541,17 @@ class HerdrConfigContractTest(unittest.TestCase):
             self.assertEqual(calls, ["worktree open --workspace w-parent --branch feature/used --focus"])
             self.assertNotIn("fetch", (root / "calls.git").read_text())
 
-    def test_worktree_popup_reports_readable_herdr_create_error(self):
+    def test_worktree_popup_reports_readable_herdr_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             checkout, _ = self._worktree_popup_remote(root)
-            error = json.dumps({"error": {"code": "worktree_create_failed", "message": "fatal: '/repo/x' already exists"}})
+            error = json.dumps({"error": {"code": "worktree_open_failed", "message": "cannot open '/repo/x'"}})
             result, calls = self._run_worktree_popup(root, checkout, "feature/new\n", herdr_error=error)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(len(calls), 1)
-            self.assertIn("fatal: '/repo/x' already exists", result.stderr)
-            self.assertNotIn("worktree_create_failed", result.stderr)
+            self.assertIn("cannot open '/repo/x'", result.stderr)
+            self.assertIn(f"Checkout remains at {checkout / 'feature-new'}", result.stderr)
+            self.assertNotIn("worktree_open_failed", result.stderr)
 
     def test_popup_run_pauses_on_failure_but_not_on_cancel(self):
         for body, code, paused in (("return 0", 0, False), ("return 130", 130, False), ("echo boom >&2; return 2", 2, True)):
@@ -1538,9 +1597,10 @@ class HerdrConfigContractTest(unittest.TestCase):
 
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("GitHub PR URL", result.stderr)
-                self.assertEqual(calls, [
-                    f"worktree create --workspace w-parent --branch feature/review --base {head} --path {checkout / 'feature-review'} --focus"
-                ])
+                worktree = checkout / "feature-review"
+                self.assertEqual(calls, [f"worktree open --workspace w-parent --path {worktree} --focus"])
+                self.assertEqual(self._git_output(worktree, "rev-parse", "HEAD"), head)
+                self.assertEqual(self._git_output(worktree, "branch", "--show-current"), "feature/review")
                 self.assertEqual((root / "calls.gh").read_text().strip(),
                                  "pr view https://github.com/owner/repo/pull/42 --json headRefName --jq .headRefName")
                 # gh auth setup-git (rerun by other tools) resets the global helper to raw gh, so the fetch pins the account-selecting override.
@@ -1626,6 +1686,10 @@ class HerdrConfigContractTest(unittest.TestCase):
             path = Path(calls[0].split(" --path ", 1)[1].split(" --focus", 1)[0])
             self.assertEqual(subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip(), latest)
             self.assertNotEqual(subprocess.run(["git", "-C", str(path), "symbolic-ref", "-q", "HEAD"], capture_output=True).returncode, 0)
+
+    @staticmethod
+    def _git_output(repo, *args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True, stderr=subprocess.PIPE).strip()
 
     def _worktree_popup_remote(self, root):
         remote, checkout, other = (root / name for name in ("remote.git", "repo", "other"))
@@ -1734,7 +1798,7 @@ exit $result'''],
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((root / "default").read_text().startswith("first\t"))
             self.assertEqual(calls.read_text().splitlines(), [
-                f"worktree create --workspace second --branch cross/repo --base origin/main --path {repos[1] / 'cross-repo'} --focus"
+                f"worktree open --workspace second --path {repos[1] / 'cross-repo'} --focus"
             ])
 
     def test_herdr_session_popup_lists_only_workspaces_by_most_recent_access(self):

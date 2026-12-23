@@ -135,9 +135,12 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
     set -l worktree_dir (path dirname "$common_dir")
     if test -n "$branch"
         set -l worktree_path "$worktree_dir"/(string replace --all / - -- "$branch")
-        herdr_worktree_command create --workspace "$group" --branch "$branch" --base "$base" --path "$worktree_path" --focus
+        herdr_add_branch_worktree "$checkout" "$branch" "$base" "$worktree_path"; or return 1
+        if not herdr_worktree_command open --workspace "$group" --path "$worktree_path" --focus
+            printf 'Checkout remains at %s\n' "$worktree_path" >&2
+            return 1
+        end
     else
-        # Herdr create invents a branch when --branch is omitted; Git must make the detached checkout.
         set -l default_slug (string replace --all / - -- "$default_name")
         set -l worktree_path (command mktemp -d "$worktree_dir/$default_slug-XXXXXX"); or return 1
         if not git -C "$checkout" worktree add --detach "$worktree_path" "$base"
@@ -148,6 +151,22 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
             printf 'Detached checkout remains at %s\n' "$worktree_path" >&2
             return 1
         end
+    end
+end
+
+function herdr_add_branch_worktree --description 'Add a worktree for a new or existing local branch' -a checkout branch base worktree_path
+    # `herdr worktree create` runs git in the Herdr server, where it outlives a cancelled popup. Run here, git gets
+    # the popup's Ctrl-C or hangup and removes its partial worktree itself.
+    if git -C "$checkout" show-ref --verify --quiet "refs/heads/$branch"
+        git -C "$checkout" worktree add "$worktree_path" "$branch"
+        return
+    end
+    git check-ref-format --branch "$branch" >/dev/null; or return 1
+    # `worktree add -b` creates the branch before the slow checkout, so cancelling would leave the branch behind.
+    git -C "$checkout" worktree add --detach "$worktree_path" "$base"; or return 1
+    if not git -C "$worktree_path" switch --quiet --create "$branch" "$base"
+        git -C "$checkout" worktree remove "$worktree_path"
+        return 1
     end
 end
 

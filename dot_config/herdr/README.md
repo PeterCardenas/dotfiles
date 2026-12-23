@@ -86,12 +86,15 @@ rejected. PR checkout does not require `origin/HEAD`. Leaving the branch name
 empty asks for confirmation, then opens a detached worktree at the latest
 default-branch commit in a unique directory. If `origin/HEAD` is missing for a
 default-branch checkout, or any fetch fails, creation stops rather than using
-a stale local commit.
+a stale local commit. Git runs inside the popup rather than through
+`herdr worktree create`, whose git process belongs to the Herdr server and keeps
+running after the popup is cancelled. Ctrl-C or closing the popup during checkout
+therefore stops git and leaves no partial worktree or new branch.
 
 **stol groups.** When the group's checkout lives in a stol project
 (`<STOL_ROOT>/projects/<name>/.repo`),
 the popup creates worktrees with `stol new --existing <branch>` instead of
-`herdr worktree create`, so they are reflinked from the `00-*` template (seconds, near-zero
+`git worktree add`, so they are reflinked from the `00-*` template (seconds, near-zero
 disk) and named stol-style (`/` becomes `--`). Branches origin lacks are first created from
 the fetched default branch (or PR head); templates are fast-forwarded to their upstream first
 so new worktrees do not re-download changed blobs and LFS files. A template with an `index.lock`
