@@ -65,6 +65,8 @@ workspace belongs to a group, that group is selected by
 default (Enter accepts it; arrows or search choose another). Outside a group,
 the selection starts empty and requires choosing an existing group or New session.
 After selecting an existing group, it accepts a branch name or GitHub PR URL.
+A PR URL must match one of the group's remotes; otherwise the popup switches to the
+open group that has the PR's repository, or stops before fetching if none does.
 A branch name fetches the default branch from `origin` before creating a focused
 worktree from `origin/HEAD` in the chosen repository container (the directory
 containing the shared Git directory). Named branches use a slash-to-hyphen slug

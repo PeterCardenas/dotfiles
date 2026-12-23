@@ -64,6 +64,26 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
     set -l default_name
     set -l pull_request (string match -gr '^https://github\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)(?:[/?#].*)?$' -- "$branch")
     if test (count $pull_request) -eq 2
+        # Fetching a PR into an unrelated repository downloads its whole history there, and skips stol when only the PR's repo uses it.
+        if not herdr_checkout_has_github_repo "$checkout" "$pull_request[1]"
+            set -l selected_checkout "$checkout"
+            set checkout
+            for id in $group_ids
+                set listing (command herdr worktree list --workspace "$id" 2>/dev/null); or continue
+                set -l candidate (printf '%s\n' "$listing" | jq -r '.result.source.source_checkout_path // empty')
+                if test -n "$candidate"; and herdr_checkout_has_github_repo "$candidate" "$pull_request[1]"
+                    set group "$id"
+                    set checkout "$candidate"
+                    break
+                end
+            end
+            if test -z "$checkout"
+                printf 'PR belongs to %s, but %s has no remote for it and no open group does.\n' "$pull_request[1]" "$selected_checkout" >&2
+                return 1
+            end
+            set stol_project (stol_project_dir "$checkout")
+            printf 'PR belongs to %s; using its group at %s.\n' "$pull_request[1]" "$checkout" >&2
+        end
         # gh selects its account from origin; restore the caller's directory even if auth fails.
         pushd "$checkout" >/dev/null; or return 1
         set branch (gh pr view "https://github.com/$pull_request[1]/pull/$pull_request[2]" --json headRefName --jq .headRefName)
@@ -129,6 +149,15 @@ function herdr_new_worktree --description "Create a Herdr worktree in a chosen r
             return 1
         end
     end
+end
+
+function herdr_checkout_has_github_repo --description 'Check whether any remote of a checkout is the GitHub owner/repo' -a checkout repo
+    # Any remote counts, so a fork's group accepts PR URLs from its upstream.
+    for url in (git -C "$checkout" config --get-regexp '^remote\..*\.url$' | string replace -r '^\S+ ' '')
+        set -l remote_repo (string match -gr 'github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$' -- "$url"); or continue
+        test (string lower -- "$remote_repo") = (string lower -- "$repo"); and return 0
+    end
+    return 1
 end
 
 function herdr_stol_new_worktree --description 'Create a branch worktree with stol and open it in a Herdr group' -a group project branch base focus

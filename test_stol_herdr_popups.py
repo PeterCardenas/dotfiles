@@ -3,6 +3,7 @@
 The real stol needs a reflink filesystem, so a stub emulates its worktree layout
 (`<project>/<branch with / as -->`) with plain git worktrees.
 """
+import json
 import os
 import subprocess
 import tempfile
@@ -42,13 +43,15 @@ class StolHerdrPopupTest(unittest.TestCase):
         bin_dir.mkdir()
         self.executable(bin_dir / "herdr", f"""
 case "$1 $2" in
-  'workspace list') cat <<'JSON'
+  'workspace list') [ -z "$WORKSPACE_LIST" ] || {{ printf '%s\\n' "$WORKSPACE_LIST"; exit; }}; cat <<'JSON'
 {{"result":{{"workspaces":[
   {{"workspace_id":"w-parent","label":"example","worktree":{{"repo_key":"{self.repo}/.git","is_linked_worktree":false}}}},
   {{"workspace_id":"w-child","label":"task","worktree":{{"repo_key":"{self.repo}/.git","is_linked_worktree":true,"checkout_path":"{self.project}/task"}}}}]}}}}
 JSON
   ;;
-  'worktree list') printf '%s\\n' "$WORKTREE_LIST" ;;
+  'worktree list')
+    if [ "$4" = w-parent ] || [ -z "$SELECTED_WORKTREE_LIST" ]; then printf '%s\\n' "$WORKTREE_LIST"
+    else printf '%s\\n' "$SELECTED_WORKTREE_LIST"; fi ;;
   *) printf '%s\\n' "$*" >> '{self.calls}' ;;
 esac
 """)
@@ -101,6 +104,59 @@ esac
         self.assertEqual(self.git("-C", str(self.project / "00-main"), "rev-parse", "HEAD"), self.latest)
         # The fish stol wrapper gives projects without hooks the shared cleanup hooks.
         self.assertEqual((self.project / ".stol/hooks").readlink(), self.shared_hooks)
+
+    def paste_pr_into_unrelated_group(self, pr_repo):
+        """Paste a PR URL while a plain, non-stol group for other/unrelated is selected."""
+        root = Path(self.temp.name)
+        remote = root / "remote.git"
+        self.unrelated = root / "unrelated"
+        self.git("init", "-q", "-b", "main", str(self.unrelated))
+        self.git("-C", str(self.unrelated), "remote", "add", "origin", "alt-github.com:other/unrelated.git")
+        self.git("-C", str(self.repo), "remote", "set-url", "origin", "alt-github.com:Owner/example.git")
+        for repo in (self.repo, self.unrelated):
+            for url in ("alt-github.com:Owner/example.git", f"https://github.com/{pr_repo}.git"):
+                self.git("-C", str(repo), "config", "--add", f"url.{remote}.insteadOf", url)
+        self.git("-C", str(self.repo), "push", "-q", str(remote), "origin/main:refs/pull/42/head")
+        self.executable(root / "bin/gh", '[ "$1 $2" = "auth token" ] && echo token || echo feature/review\n')
+
+        def workspace(workspace_id, key, linked):
+            return {"workspace_id": workspace_id, "label": workspace_id,
+                    "worktree": {"repo_key": key, "is_linked_worktree": linked}}
+        workspaces = [workspace("w-unrelated", "unrelated", False), workspace("w-active", "unrelated", True),
+                      workspace("w-parent", "example", False), workspace("w-child", "example", True)]
+        source = {"source_workspace_id": "w-unrelated", "source_checkout_path": str(self.unrelated)}
+        return self.popup(
+            "herdr_new_worktree", f"https://github.com/{pr_repo}/pull/42\n",
+            HERDR_ACTIVE_WORKSPACE_ID="w-active",
+            WORKSPACE_LIST=json.dumps({"result": {"workspaces": workspaces}}),
+            SELECTED_WORKTREE_LIST=json.dumps({"result": {"source": source}}))
+
+    def assert_unrelated_repo_untouched(self):
+        self.assertFalse((self.unrelated / ".git/FETCH_HEAD").exists())
+        self.assertEqual(self.git("-C", str(self.unrelated), "count-objects"), "0 objects, 0 kilobytes")
+
+    def test_pr_url_from_another_repo_switches_to_its_stol_group(self):
+        result = self.paste_pr_into_unrelated_group("owner/example")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PR belongs to owner/example; using its group", result.stderr)
+        self.assertEqual(self.lines(".stol"), [f"new --existing feature/review|{self.project}|{self.stol_root}"])
+        self.assertEqual(self.lines(), [f"worktree open --workspace w-parent --path {self.project}/feature--review --focus"])
+        self.assert_unrelated_repo_untouched()
+
+    def test_pr_url_without_a_matching_group_stops_before_fetching(self):
+        result = self.paste_pr_into_unrelated_group("owner/missing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PR belongs to owner/missing", result.stderr)
+        self.assertEqual(self.lines(".stol"), [])
+        self.assertEqual(self.lines(), [])
+        self.assert_unrelated_repo_untouched()
+
+    def test_pr_url_matches_a_fork_through_its_upstream_remote(self):
+        self.git("-C", str(self.repo), "remote", "set-url", "origin", "personal-github.com:me/example.git")
+        self.git("-C", str(self.repo), "remote", "add", "upstream", "https://github.com/owner/example")
+        check = f"functions -q herdr_new_worktree; herdr_checkout_has_github_repo {self.repo}"
+        self.assertEqual(self.popup(f"{check} owner/example", "").returncode, 0)
+        self.assertEqual(self.popup(f"{check} owner/example-two", "").returncode, 1)
 
     def test_agent_handoff_opens_stol_worktree_without_focus(self):
         call = f"functions -q herdr_new_worktree; herdr_stol_new_worktree w-parent {self.project} task/x origin/main --no-focus"

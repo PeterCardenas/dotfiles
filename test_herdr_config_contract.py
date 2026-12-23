@@ -1638,6 +1638,9 @@ class HerdrConfigContractTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(other), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "latest"], check=True)
         subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "main"], check=True)
         latest = subprocess.check_output(["git", "-C", str(other), "rev-parse", "HEAD"], text=True).strip()
+        # The popup matches PR URLs against real remote URLs; insteadOf keeps the traffic local.
+        subprocess.run(["git", "-C", str(checkout), "config", f"url.{remote}.insteadOf", "https://github.com/owner/repo.git"], check=True)
+        subprocess.run(["git", "-C", str(checkout), "remote", "set-url", "origin", "https://github.com/owner/repo.git"], check=True)
         return checkout, latest
 
     def _run_worktree_popup(self, root, checkout, answer, pr_branch="feature/review", herdr_error=""):
