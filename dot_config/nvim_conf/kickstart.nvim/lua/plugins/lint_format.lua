@@ -179,7 +179,9 @@ end
 ---@async
 ---@param abs_filepath string
 local function bazel_go_lint(abs_filepath)
-  local workspace_root = File.get_ancestor_dir('WORKSPACE', abs_filepath)
+  -- Nearest marker wins (nested list = equal priority) so files in nested bzlmod repos, which the
+  -- outer workspace typically hides via --deleted_packages, build in their own workspace.
+  local workspace_root = vim.fs.root(abs_filepath, { { 'MODULE.bazel', 'REPO.bazel', 'WORKSPACE', 'WORKSPACE.bazel' } })
   if not workspace_root then
     return
   end
@@ -197,7 +199,7 @@ local function bazel_go_lint(abs_filepath)
     message = 'Querying for go targets...',
     pattern = 'moon',
   })
-  local success, output = Shell.async_cmd('buildozer', { '-types', 'go_library,go_test,go_binary', 'print label srcs', '//' .. relative_parent_dir .. ':*' })
+  local success, output = Shell.async_cmd('buildozer', { '-types', 'go_library,go_test,go_binary', 'print label srcs', '//' .. relative_parent_dir .. ':*' }, { cwd = workspace_root })
   if not success then
     progress_handle:finish('Failed to query go targets')
     Log.notify_error('Failed to buildozer query for go: ' .. table.concat(output, '\n'))
